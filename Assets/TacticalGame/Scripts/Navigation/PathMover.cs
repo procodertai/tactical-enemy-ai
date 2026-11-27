@@ -51,6 +51,14 @@ namespace TacticalGame
             return SetPath(destination);
         }
 
+        internal bool TryMoveToWalkableNearby(GridManager grid, Vector3 center, float minimum, float maximum)
+        {
+            for (int attempt = 0; attempt < 4; attempt++)
+                if (grid.TryRandomWalkable(center, minimum, maximum, out var point) &&
+                    MoveTo(point) && IsMoving) return true;
+            return false;
+        }
+
         bool SetPath(Vector3 destination)
         {
             this.destination = destination;

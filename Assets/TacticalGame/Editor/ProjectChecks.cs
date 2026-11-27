@@ -151,6 +151,11 @@ namespace TacticalGame.Editor
         static int guardTestShots;
         static Vector3 guardTestPosition, rememberedPlayerPosition;
         static float sharedObservationTime;
+        static Vector3[] patrolStarts;
+        static Vector3[] sharedResponseStarts;
+        static Vector3[] receiversBeforeSighting;
+        static SightingReport testedSharedReport;
+        static SquadInterfaceSettings originalSightingSettings, shortenedSightingSettings;
         static Vector3 tacticalTestSighting;
         static float tacticalTestDeadline;
         static int tacticalArrivals;
@@ -162,7 +167,11 @@ namespace TacticalGame.Editor
         static Vector3 godViewStart;
         static int godViewObjective;
         static readonly List<string> Results = new List<string>();
+        static readonly List<ITacticalDestination> inactiveSupportMarkers = new List<ITacticalDestination>();
         const string Running = "LastLight.PlayChecks";
+        const int StartAuthoredPatrolCheck = 39;
+        const int WaitForAuthoredPatrols = 40;
+        const int CheckAfterSightingExpiry = 41;
 
         static PlayChecks()
         {
@@ -174,7 +183,7 @@ namespace TacticalGame.Editor
         {
             ProjectChecks.ValidateMaps();
             Results.Clear();
-            stage = 0;
+            stage = StartAuthoredPatrolCheck;
             sceneIndex = 0;
             started = EditorApplication.timeSinceStartup;
             waitUntil = 0;
@@ -203,6 +212,47 @@ namespace TacticalGame.Editor
                 if (Time.unscaledTime < waitUntil) return;
                 switch (stage)
                 {
+                    case StartAuthoredPatrolCheck:
+                        ProjectChecks.Require(game.State == RoundState.Briefing, "Patrol check starts from a fresh mission");
+                        ProjectChecks.Require(game.AiMode == GuardAiMode.Squad, "A regular mission starts in Squad mode by default");
+                        patrolStarts = new Vector3[game.targets.Length];
+                        for (int i = 0; i < game.targets.Length; i++)
+                        {
+                            var patrolGuard = game.targets[i];
+                            ProjectChecks.Require(patrolGuard.TryGetComponent<GuardScout>(out var scout) && scout.isActiveAndEnabled &&
+                                patrolGuard.TryGetComponent<PathMover>(out var mover) && mover.isActiveAndEnabled &&
+                                patrolGuard.TryGetComponent<UtilityEnemyController>(out var patrolUtility) && patrolUtility.isActiveAndEnabled,
+                                "Patrol dependencies are active at the authored spawn for Guard " + patrolGuard.EnemyId);
+                            patrolStarts[i] = patrolGuard.Position;
+                        }
+                        // Hide the player well outside the map without modifying any guard's sensors or patrol.
+                        player.enabled = false;
+                        Place(player, new Vector3(0f, player.transform.position.y, -60f));
+                        game.Begin();
+                        tacticalTestDeadline = Time.unscaledTime + 9f;
+                        stage = WaitForAuthoredPatrols; break;
+                    case WaitForAuthoredPatrols:
+                        ProjectChecks.Require(!game.squadCoordinator.TryGetSharedSighting(out _),
+                            "The idle patrol check has no squad sighting");
+                        var standing = new List<string>();
+                        for (int i = 0; i < game.targets.Length; i++)
+                        {
+                            var patrolGuard = game.targets[i];
+                            var scout = patrolGuard.GetComponent<GuardScout>();
+                            if (!scout.IsUtilityScouting || scout.state != ScoutState.Patrol ||
+                                Vector3.Distance(patrolGuard.Position, patrolStarts[i]) <= .3f)
+                                standing.Add(patrolGuard.EnemyId);
+                        }
+                        if (standing.Count > 0 && Time.unscaledTime < tacticalTestDeadline)
+                        {
+                            waitUntil = Time.unscaledTime + .15f;
+                            break;
+                        }
+                        ProjectChecks.Require(standing.Count == 0, "Each guard scouts from its authored spawn before any sighting. Still standing: " +
+                            string.Join(", ", standing));
+                        Results.Add("PASS " + game.missionName + ": all guards walk idle patrols from their authored spawns with default settings");
+                        game.Restart();
+                        stage = 0; waitUntil = Time.unscaledTime + .4f; break;
                     case 0:
                         ProjectChecks.Require(game.State == RoundState.Briefing, "Round must start at briefing");
                         ProjectChecks.Require(player.health.Current == 100 && rifle.Ammo == 24 && rifle.Reserve == 120, "Initial health/ammo");
@@ -302,6 +352,22 @@ namespace TacticalGame.Editor
                         ProjectChecks.Require(!unaware.CanSeeTarget && !unaware.HasLastKnown, "Player outside the cone stays undetected");
                         ProjectChecks.Require(!game.squadCoordinator.TryGetSharedSighting(out _), "Undetected player stays unknown to the squad");
                         ProjectChecks.Require(game.targets[0].transform.position == guardTestPosition, "Chase must not follow an undetected player");
+                        GuardPerception.DebugView = false;
+                        player.transform.rotation = Quaternion.LookRotation(Vector3.forward);
+                        player.viewCamera.transform.localRotation = Quaternion.identity;
+                        ProjectChecks.Require(!unaware.TryGetAwarenessOverlayPoint(out _), "First-person awareness bars start hidden");
+                        GuardPerception.DebugView = true;
+                        ProjectChecks.Require(unaware.TryGetAwarenessOverlayPoint(out _) &&
+                            game.squadCoordinator.GetRole(game.targets[0].EnemyId) == SquadRole.Attacker,
+                            "F7 shows awareness and the assigned role in first person");
+                        game.ToggleOverview();
+                        ProjectChecks.Require(unaware.TryGetAwarenessOverlayPoint(out _), "The map also shows awareness while F7 is on");
+                        GuardPerception.DebugView = false;
+                        ProjectChecks.Require(!unaware.TryGetAwarenessOverlayPoint(out _), "Turning F7 off hides the map's awareness bars");
+                        game.ToggleOverview();
+                        game.targets[0].health.TakeDamage(1f);
+                        ProjectChecks.Require(!unaware.HasLastKnown && !game.squadCoordinator.TryGetSharedSighting(out _),
+                            "Taking damage outside the view cone cannot invent a confirmed sighting");
                         SetFirstGuardNavigation(false);
                         game.targets[0].body.rotation = Quaternion.LookRotation(Vector3.back);
                         unaware.secondsToNotice = .1f;
@@ -313,9 +379,97 @@ namespace TacticalGame.Editor
                             known.Report.ReporterId == game.targets[0].EnemyId &&
                             (known.Report.ObservedPosition - seeing.LastKnownPosition).sqrMagnitude < .01f, "Confirmed sighting reaches the squad");
                         ProjectChecks.Require(player.health.Current == 100 && game.targets[0].GetComponent<EnemyWeapon>().ShotsFired == 0, "Guard warning delay");
-                        stage++; waitUntil = Time.unscaledTime + 1.15f; break;
+                        seeing.enabled = false; // Keep the original visual report so the test sound is newer.
+                        stage = 37; waitUntil = Time.unscaledTime + .06f; break;
+                    case 37:
+                        ProjectChecks.Require(game.squadCoordinator.TryGetSharedSighting(out var sharedForResponse),
+                            "The real sighting is available before the unseen teammates start moving");
+                        testedSharedReport = sharedForResponse.Report;
+                        sharedResponseStarts = new Vector3[game.targets.Length];
+                        receiversBeforeSighting = new Vector3[game.targets.Length];
+                        for (int i = 1; i < game.targets.Length; i++)
+                            receiversBeforeSighting[i] = game.targets[i].Position;
+                        PutSupportOnOnlyCover(game, testedSharedReport);
+                        for (int i = 1; i < game.targets.Length; i++)
+                        {
+                            var teammate = game.targets[i];
+                            sharedResponseStarts[i] = teammate.Position;
+                            var sensor = teammate.GetComponent<GuardPerception>();
+                            sensor.viewDistance = sensor.peripheralDistance = 0f;
+                            sensor.wallSoundFactor = 1f;
+                            sensor.enabled = true;
+                            sensor.HearNoise(player.transform.position + Vector3.right * 2f, 100f);
+                            teammate.GetComponent<UtilityEnemyController>().enabled = true;
+                        }
+                        tacticalTestDeadline = Time.unscaledTime + 3f;
+                        stage = 38; waitUntil = Time.unscaledTime + .15f; break;
+                    case 38:
+                        ProjectChecks.Require(game.squadCoordinator.TryGetSharedSighting(out var originalSighting),
+                            "The original visual report is still available");
+                        bool everyTeammateMoved = true;
+                        for (int i = 1; i < game.targets.Length; i++)
+                            everyTeammateMoved &= Vector3.Distance(game.targets[i].Position, sharedResponseStarts[i]) > .25f;
+                        if (!everyTeammateMoved && Time.unscaledTime < tacticalTestDeadline)
+                        {
+                            waitUntil = Time.unscaledTime + .15f;
+                            break;
+                        }
+                        for (int i = 1; i < game.targets.Length; i++)
+                        {
+                            var teammate = game.targets[i];
+                            var sensor = teammate.GetComponent<GuardPerception>();
+                            var utility = teammate.GetComponent<UtilityEnemyController>();
+                            ProjectChecks.Require(!sensor.CanSeeTarget && sensor.HasLastKnown && !sensor.LastKnownFromVision &&
+                                sensor.LastKnownAt > originalSighting.Report.ObservedAt &&
+                                utility.SharedSightingSource == originalSighting.Report.ReporterId,
+                                "Guard " + teammate.EnemyId + " uses the real visual report even after hearing a newer sound");
+                            bool pursuingReport = utility.CurrentAction == EnemyAction.Investigate ||
+                                utility.CurrentAction == EnemyAction.Flank || utility.CurrentAction == EnemyAction.Support;
+                            ProjectChecks.Require(pursuingReport && Vector3.Distance(teammate.Position, sharedResponseStarts[i]) > .25f,
+                                "Unseen Guard " + teammate.EnemyId + " physically moves in response to the shared sighting (" +
+                                utility.CurrentAction + ", route failure " + teammate.GetComponent<PathMover>().PathFailed + ")");
+                            if (game.squadCoordinator.GetRole(teammate.EnemyId) == SquadRole.Support)
+                                ProjectChecks.Require(utility.CurrentAction == EnemyAction.Investigate &&
+                                    teammate.GetComponent<PathMover>().TryGetRouteGoal(out var investigationGoal) &&
+                                    Vector3.Distance(investigationGoal, testedSharedReport.ObservedPosition) < 1.5f,
+                                    "Support leaves its occupied cover and starts investigating the reported position");
+                            sharedResponseStarts[i] = teammate.Position;
+                        }
+                        ExpireSharedReport(game.squadCoordinator);
+                        tacticalTestDeadline = Time.unscaledTime + 1f;
+                        stage = CheckAfterSightingExpiry; waitUntil = Time.unscaledTime + .15f; break;
+                    case CheckAfterSightingExpiry:
+                        ProjectChecks.Require(!game.squadCoordinator.TryGetSharedSighting(out _),
+                            "The original sighting has expired from the coordinator");
+                        var investigatingSupport = game.targets[2];
+                        var supportAfterExpiry = investigatingSupport.GetComponent<UtilityEnemyController>();
+                        var moverAfterExpiry = investigatingSupport.GetComponent<PathMover>();
+                        bool continued = Vector3.Distance(investigatingSupport.Position, sharedResponseStarts[2]) > .2f &&
+                            moverAfterExpiry.TryGetRouteGoal(out var goalAfterExpiry) &&
+                            Vector3.Distance(goalAfterExpiry, testedSharedReport.ObservedPosition) < 1.5f;
+                        if (!continued && Time.unscaledTime < tacticalTestDeadline)
+                        {
+                            waitUntil = Time.unscaledTime + .15f;
+                            break;
+                        }
+                        ProjectChecks.Require(continued && supportAfterExpiry.SharedSightingSource == testedSharedReport.ReporterId &&
+                            supportAfterExpiry.CurrentAction == EnemyAction.Investigate,
+                            "Support keeps investigating the received last sighting after it expires from the squad");
+                        RestoreAfterSharedSightingTest(game);
+                        Results.Add("PASS " + game.missionName + ": both unseen teammates move after a real sighting, including support leaving occupied cover and continuing after expiry");
+                        game.targets[0].GetComponent<GuardPerception>().enabled = true;
+                        tacticalTestDeadline = Time.unscaledTime + 4f;
+                        stage = 9; waitUntil = Time.unscaledTime + .15f; break;
                     case 9:
-                        ProjectChecks.Require(player.health.Current == 92, "Utility guard must actually damage player");
+                        var firstWeapon = game.targets[0].GetComponent<EnemyWeapon>();
+                        if (firstWeapon.ShotsFired == 0 && Time.unscaledTime < tacticalTestDeadline)
+                        {
+                            waitUntil = Time.unscaledTime + .1f;
+                            break;
+                        }
+                        ProjectChecks.Require(firstWeapon.ShotsFired == 1 && player.health.Current == 92,
+                            "Utility guard must hit the player once after the warning (" + firstWeapon.ShotsFired +
+                            " shots, player health " + player.health.Current + ")");
                         ProjectChecks.Require(game.LastDamage == 8f &&
                             Vector3.Distance(game.LastHitFrom, game.targets[0].Position + Vector3.up * 1.45f) < .05f,
                             "Guard fire records the actual hit direction");
@@ -335,6 +489,10 @@ namespace TacticalGame.Editor
                         var behindCover = game.targets[0].GetComponent<GuardPerception>();
                         ProjectChecks.Require(!behindCover.CanSeeTarget && behindCover.HasLastKnown && behindCover.TimeSinceLastSeen > 1f &&
                             behindCover.LastKnownPosition == rememberedPlayerPosition, "Cover preserves the last seen position as it ages");
+                        ProjectChecks.Require(!behindCover.TryGetAwarenessOverlayPoint(out _), "Cover hides ordinary first-person guard labels");
+                        GuardPerception.DebugView = true;
+                        ProjectChecks.Require(behindCover.TryGetAwarenessOverlayPoint(out _), "F7 restores first-person inspection through cover");
+                        GuardPerception.DebugView = false;
                         ProjectChecks.Require(game.squadCoordinator.TryGetSharedSighting(out var aged) && aged.Report.ObservedAt == sharedObservationTime,
                             "Cover prevents new squad sightings");
                         behindCover.memoryDuration = .1f;
@@ -643,7 +801,19 @@ namespace TacticalGame.Editor
                         ProjectChecks.Require(godCamera.transform.forward.y < -.5f && godCamera.transform.forward.z > .2f,
                             "God View looks down at an angle");
                         foreach (var guard in game.targets)
+                        {
                             RequireGodViewFraming(godCamera, guard.Position + Vector3.up * 1.6f);
+                            ProjectChecks.Require(!guard.GetComponent<GuardPerception>().ShowsAwarenessOverlay,
+                                "God View starts with awareness bars hidden");
+                        }
+                        GuardPerception.DebugView = true;
+                        foreach (var guard in game.targets)
+                        {
+                            ProjectChecks.Require(guard.GetComponent<GuardPerception>().ShowsAwarenessOverlay &&
+                                game.squadCoordinator.GetRole(guard.EnemyId) != SquadRole.Unassigned,
+                                "F7 reveals awareness and roles in God View");
+                        }
+                        GuardPerception.DebugView = false;
                         foreach (var objective in game.objectives)
                             RequireGodViewFraming(godCamera, objective.transform.position);
                         RequireGodViewFraming(godCamera, game.exitGate.transform.position);
@@ -731,7 +901,7 @@ namespace TacticalGame.Editor
                         {
                             sceneIndex = 1;
                             game.LoadMission("RailDepot");
-                            stage = 0; waitUntil = Time.unscaledTime + .4f;
+                            stage = StartAuthoredPatrolCheck; waitUntil = Time.unscaledTime + .4f;
                         }
                         else Complete();
                         break;
@@ -764,6 +934,68 @@ namespace TacticalGame.Editor
             }
             InteractFromMap(game, game.exitGate);
             ProjectChecks.Require(game.State == RoundState.Won, "The player can extract after restoring both terminals from the map");
+        }
+
+        static void PutSupportOnOnlyCover(GameSession game, SightingReport report)
+        {
+            var squad = game.squadCoordinator;
+            var support = game.targets[2];
+            int? chosenMarker = null;
+            foreach (var candidate in Positioning.Instance.GetReachableCandidates(support.EnemyId, MarkerKind.Cover, report))
+            {
+                if (Vector3.Distance(candidate.Position, report.ObservedPosition) < 5f) continue;
+                chosenMarker = candidate.MarkerId;
+                support.transform.position = new Vector3(candidate.Position.x, support.Position.y, candidate.Position.z);
+                break;
+            }
+            ProjectChecks.Require(chosenMarker.HasValue, "Support has a covered waypoint well away from the sighting");
+            inactiveSupportMarkers.Clear();
+            foreach (var marker in squad.Destinations)
+                if (marker.Kind == MarkerKind.Cover && marker.MarkerId != chosenMarker.Value)
+                    inactiveSupportMarkers.Add(marker);
+            foreach (var marker in inactiveSupportMarkers)
+                squad.UnregisterDestination(marker.MarkerId);
+            Physics.SyncTransforms();
+            var fromCurrentCover = Positioning.Instance.GetReachableCandidates(support.EnemyId, MarkerKind.Cover, report);
+            ProjectChecks.Require(fromCurrentCover.Count == 1 &&
+                Vector3.ProjectOnPlane(support.Position - fromCurrentCover[0].Position, Vector3.up).sqrMagnitude < .01f,
+                "Support starts on its only available cover point");
+        }
+
+        static void ExpireSharedReport(SquadCoordinator squad)
+        {
+            originalSightingSettings = squad.Settings;
+            shortenedSightingSettings = UnityEngine.Object.Instantiate(originalSightingSettings);
+            var settings = new SerializedObject(shortenedSightingSettings);
+            settings.FindProperty("sharedSightingLifetimeSeconds").floatValue = .1f;
+            settings.ApplyModifiedPropertiesWithoutUndo();
+            SetSightingSettings(squad, shortenedSightingSettings);
+        }
+
+        static void RestoreAfterSharedSightingTest(GameSession game)
+        {
+            var squad = game.squadCoordinator;
+            SetSightingSettings(squad, originalSightingSettings);
+            UnityEngine.Object.DestroyImmediate(shortenedSightingSettings);
+            shortenedSightingSettings = null;
+            foreach (var marker in inactiveSupportMarkers)
+                squad.RegisterDestination(marker);
+            inactiveSupportMarkers.Clear();
+            for (int i = 1; i < game.targets.Length; i++)
+            {
+                var teammate = game.targets[i];
+                teammate.GetComponent<GuardPerception>().enabled = false;
+                teammate.GetComponent<UtilityEnemyController>().enabled = false;
+                teammate.transform.position = receiversBeforeSighting[i];
+            }
+            Physics.SyncTransforms();
+        }
+
+        static void SetSightingSettings(SquadCoordinator squad, SquadInterfaceSettings settings)
+        {
+            var coordinator = new SerializedObject(squad);
+            coordinator.FindProperty("settings").objectReferenceValue = settings;
+            coordinator.ApplyModifiedPropertiesWithoutUndo();
         }
 
         static void RequireGodViewFraming(Camera camera, Vector3 position)

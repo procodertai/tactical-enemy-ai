@@ -66,7 +66,9 @@ Keep the entire `Builds/LastLight` folder together, including the `LastLight_Dat
 
 On the briefing screen, press **F6** to choose Squad or Chase Only before starting the mission.
 
-To watch live coordination, start in Squad mode and press **V**. Guard labels show their current action and assigned role. Blue lines show current A* routes, green lines connect guards to claimed positions, and amber shows where the squad last saw you and which guards are using that report. Rail Depot's canopies cut away so you can follow the guards on the platforms. Let a guard spot you long enough to share a sighting. Press **F3** for the detailed squad panel or **F2** for Guard 01's decision scores. **F4** opens a separate example in the squad panel.
+To watch live coordination, start in Squad mode and press **V**. Guard labels show their current action. Blue lines show current A* routes, green lines connect guards to claimed positions, and amber shows where the squad last saw you and which guards are using that report. Rail Depot's canopies cut away so you can follow the guards on the platforms. Let a guard spot you long enough to share a sighting. The other guards can use a confirmed report even after hearing a more recent sound. Press **F3** for the detailed squad panel or **F2** for Guard 01's decision scores. **F4** opens a separate example in the squad panel.
+
+Press **F7** to show or hide awareness bars, assigned roles, vision cones, and last known positions. These details start hidden in first person, on the overhead map, and in God View. A glimpse raises a guard's awareness. An alerted guard with a clear view shares your position. Teammates keep the confirmed location long enough to approach it, and God View marks that location as remembered after the live report expires.
 
 You can also use **File → Build Profiles**, choose Windows and check that **Substation** and **RailDepot** are both in the scene list. Substation should be first. Unity documents the build process in its [Unity 6000.6 build script guide](https://docs.unity.com/en-us/engine/6000.6/manual/building-and-publishing/build-customize-build-pipeline/build-script-build).
 

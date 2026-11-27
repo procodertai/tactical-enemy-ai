@@ -11,7 +11,7 @@ namespace TacticalGame
     public sealed class GameSession : MonoBehaviour
     {
         public static GameSession Instance { get; private set; }
-        static GuardAiMode selectedAiMode;
+        static GuardAiMode? nextAiMode;
         public string missionName = "SUBSTATION";
         [TextArea] public string briefing;
         [Min(30)] public float roundSeconds = 360f;
@@ -74,7 +74,8 @@ namespace TacticalGame
         void Awake()
         {
             Instance = this;
-            AiMode = selectedAiMode;
+            AiMode = nextAiMode ?? GuardAiMode.Squad;
+            nextAiMode = null;
             Time.timeScale = 1f;
             Remaining = roundSeconds;
             Application.targetFrameRate = 120;
@@ -96,7 +97,7 @@ namespace TacticalGame
             if (Input.GetKeyDown(KeyCode.F7))
             {
                 GuardPerception.DebugView = !GuardPerception.DebugView;
-                Notify("Perception debug " + (GuardPerception.DebugView ? "ON: cones, awareness bars and last known positions" : "OFF"));
+                Notify(GuardPerception.DebugView ? "Perception debug on. Showing awareness, roles, and vision cones." : "Perception debug off.");
             }
             if (State == RoundState.Briefing && useUtilitySquad && Input.GetKeyDown(KeyCode.F6))
                 SetAiMode(AiMode == GuardAiMode.Squad ? GuardAiMode.ChaseOnly : GuardAiMode.Squad);
@@ -127,7 +128,8 @@ namespace TacticalGame
         public void Begin()
         {
             if (State != RoundState.Briefing) return;
-            if (AiMode == GuardAiMode.ChaseOnly && squadCoordinator != null) squadCoordinator.SetCoordinationEnabled(false);
+            if (useUtilitySquad && squadCoordinator != null)
+                squadCoordinator.SetCoordinationEnabled(AiMode == GuardAiMode.Squad);
             State = RoundState.Playing;
             Time.timeScale = 1f;
             SetPointer(true);
@@ -137,11 +139,11 @@ namespace TacticalGame
         public void SetAiMode(GuardAiMode mode)
         {
             if (State != RoundState.Briefing) return;
-            AiMode = selectedAiMode = mode;
+            AiMode = mode;
             if (squadCoordinator != null) squadCoordinator.SetCoordinationEnabled(mode == GuardAiMode.Squad);
         }
 
-        public static void SetNextAiMode(GuardAiMode mode) => selectedAiMode = mode;
+        public static void SetNextAiMode(GuardAiMode mode) => nextAiMode = mode;
 
         public void Pause()
         {

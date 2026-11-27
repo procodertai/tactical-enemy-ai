@@ -12,6 +12,7 @@ namespace TacticalGame.Coordination
         SquadCoordinator example;
         GUIStyle textStyle;
         GUIStyle markerStyle;
+        readonly GUIContent markerContent = new GUIContent();
         readonly List<Rect> guardLabels = new List<Rect>();
         internal static readonly Color RouteColor = new Color(.35f, .8f, 1f, .95f);
         internal static readonly Color ClaimColor = new Color(.3f, 1f, .65f, .9f);
@@ -133,7 +134,11 @@ namespace TacticalGame.Coordination
             foreach (var member in displayed.Members)
             {
                 string claim = displayed.TryGetDestinationClaim(member.EnemyId, out var owned) ? "marker " + owned.MarkerId : "no claim";
-                Row(ref y, member.EnemyId + " / " + displayed.GetRole(member.EnemyId) + LiveAction(member) + " / " + claim);
+                var source = member is TargetDummy guard && guard.TryGetComponent<UtilityEnemyController>(out var utility)
+                    ? utility.SharedSightingSource : null;
+                string shared = source != null ? " / sighting from " + source : "";
+                string role = GuardPerception.DebugView ? " / " + displayed.GetRole(member.EnemyId) : "";
+                Row(ref y, member.EnemyId + role + LiveAction(member) + " / " + claim + shared);
             }
             if (displayed.TryGetSharedSighting(out var sighting))
                 Row(ref y, "Guard " + sighting.Report.ReporterId + " reported " + sighting.Report.ObservedPosition + " / age " + sighting.AgeSeconds.ToString("0.0") + "s", 14, 38);
@@ -143,6 +148,7 @@ namespace TacticalGame.Coordination
             for (int i = displayed.DebugEvents.Count - 1; i >= 0 && y < 205 + panelHeight - 40; i--)
             {
                 var item = displayed.DebugEvents[i];
+                if (item.IsRoleAssignment && !GuardPerception.DebugView) continue;
                 Row(ref y, item.Time.ToString("0.0") + "  " + item.Message, 13, 34);
             }
         }
@@ -189,25 +195,46 @@ namespace TacticalGame.Coordination
                 MarkerLabel(to + Vector2.up * 13f, claim.EnemyId + " · " + destination.Kind, ClaimColor);
             }
 
-            if (squad.TryGetSharedSighting(out var sighting) && Project(camera, sighting.Report.ObservedPosition, scale, out var ping))
+            bool liveReport = squad.TryGetSharedSighting(out var sighting);
+            SightingReport? observed = liveReport ? sighting.Report : LatestRememberedSighting(game);
+            if (observed.HasValue && Project(camera, observed.Value.ObservedPosition, scale, out var ping))
             {
+                var report = observed.Value;
                 foreach (var guard in game.targets)
-                    if (guard.IsAlive && guard.EnemyId != sighting.Report.ReporterId &&
+                    if (guard.IsAlive && guard.EnemyId != report.ReporterId &&
                         guard.TryGetComponent<UtilityEnemyController>(out var utility) &&
-                        utility.SharedSightingSource == sighting.Report.ReporterId && Project(camera, guard.Position, scale, out var recipient))
+                        utility.TeammateSighting.HasValue && utility.TeammateSighting.Value.ObservedAt == report.ObservedAt &&
+                        utility.SharedSightingSource == report.ReporterId && Project(camera, guard.Position, scale, out var recipient))
                         DrawLine(ping, recipient, SightingColor);
-                MarkerLabel(ping + Vector2.up * 13f, "Last seen · Guard " + sighting.Report.ReporterId, SightingColor);
+                MarkerLabel(ping + Vector2.up * 13f, (liveReport ? "Last seen · Guard " : "Remembered · Guard ") + report.ReporterId, SightingColor);
             }
 
             guardLabels.Clear();
             foreach (var guard in game.targets)
             {
                 if (!Project(camera, guard.Position + Vector3.up * 1.5f, scale, out var head)) continue;
-                var role = squad.GetRole(guard.EnemyId);
                 string label = guard.EnemyId + "  " + GuardAction(guard);
-                if (role != SquadRole.Unassigned) label += " · " + role;
-                DrawGuardLabel(head, label, guard.IsAlive ? Color.white : new Color(.64f, .7f, .76f));
+                if (GuardPerception.DebugView)
+                {
+                    var role = squad.GetRole(guard.EnemyId);
+                    if (role != SquadRole.Unassigned) label += " · " + role;
+                }
+                guard.TryGetComponent<GuardPerception>(out var perception);
+                guard.TryGetComponent<UtilityEnemyController>(out var controller);
+                DrawGuardLabel(head, label, guard.IsAlive ? Color.white : new Color(.64f, .7f, .76f),
+                    perception, controller != null ? controller.SharedSightingSource : null);
             }
+        }
+
+        static SightingReport? LatestRememberedSighting(GameSession game)
+        {
+            SightingReport? newest = null;
+            foreach (var guard in game.targets)
+                if (guard.IsAlive && guard.TryGetComponent<UtilityEnemyController>(out var controller) &&
+                    controller.TeammateSighting.HasValue &&
+                    (!newest.HasValue || controller.TeammateSighting.Value.ObservedAt > newest.Value.ObservedAt))
+                    newest = controller.TeammateSighting;
+            return newest;
         }
 
         static string GuardAction(TargetDummy guard)
@@ -233,9 +260,7 @@ namespace TacticalGame.Coordination
 
         static string LiveAction(ISquadMember member)
         {
-            if (member is TargetDummy guard && guard.TryGetComponent<UtilityEnemyController>(out var utility) && utility.HasDecision)
-                return " / " + utility.CurrentAction;
-            return "";
+            return member is TargetDummy guard ? " / " + GuardAction(guard) : "";
         }
 
         static void DrawRoute(Camera camera, float scale, Vector3 from, PathMover mover)
@@ -265,13 +290,29 @@ namespace TacticalGame.Coordination
 
         Rect MarkerBounds(Vector2 point, string label)
         {
-            float width = Mathf.Max(54, markerStyle.CalcSize(new GUIContent(label)).x + 16);
+            markerContent.text = label;
+            float width = Mathf.Max(54, markerStyle.CalcSize(markerContent).x + 16);
             return new Rect(point.x - width * .5f, point.y - 12, width, 24);
         }
 
-        void DrawGuardLabel(Vector2 head, string label, Color color)
+        void DrawGuardLabel(Vector2 head, string label, Color color, GuardPerception perception, string reporter)
         {
-            var bounds = MarkerBounds(head - Vector2.up * 20f, label);
+            Vector2 center = head - Vector2.up * 20f;
+            var bounds = MarkerBounds(center, label);
+            bool showAwareness = perception != null && perception.ShowsAwarenessOverlay;
+            float titleHeight = bounds.height;
+            string report = reporter != null ? "Report from " + reporter : null;
+            string detail = report;
+            if (showAwareness)
+                detail = report == null ? perception.AwarenessLabel : perception.AwarenessLabel + " · " + report;
+            if (detail != null)
+            {
+                float detailHeight = showAwareness ? 20f : 16f;
+                bounds.width = Mathf.Max(bounds.width, MarkerBounds(center, detail).width);
+                bounds.x = center.x - bounds.width * .5f;
+                bounds.y -= detailHeight;
+                bounds.height += detailHeight;
+            }
             for (int i = 0; i < guardLabels.Count; i++)
             {
                 if (!guardLabels[i].Overlaps(bounds)) continue;
@@ -280,15 +321,32 @@ namespace TacticalGame.Coordination
             }
             guardLabels.Add(bounds);
             DrawLine(head, new Vector2(bounds.center.x, bounds.yMax), color);
-            DrawMarker(bounds, label, color);
+            DrawMarkerBackground(bounds);
+            DrawMarkerText(new Rect(bounds.x, bounds.y, bounds.width, titleHeight), label, color);
+            if (detail != null)
+                DrawMarkerText(new Rect(bounds.x, bounds.y + titleHeight - 3f, bounds.width, 15f), detail,
+                    reporter != null ? SightingColor : color);
+            if (showAwareness)
+                perception.DrawAwarenessBar(new Rect(bounds.x + 8f, bounds.yMax - 8f, bounds.width - 16f, 5f));
         }
 
         void DrawMarker(Rect bounds, string label, Color color)
         {
+            DrawMarkerBackground(bounds);
+            DrawMarkerText(bounds, label, color);
+        }
+
+        static void DrawMarkerBackground(Rect bounds)
+        {
             GUI.color = new Color(.015f, .025f, .04f, .9f);
             GUI.DrawTexture(bounds, Texture2D.whiteTexture);
+        }
+
+        void DrawMarkerText(Rect bounds, string label, Color color)
+        {
             GUI.color = color;
-            GUI.Label(bounds, label, markerStyle);
+            markerContent.text = label;
+            GUI.Label(bounds, markerContent, markerStyle);
         }
 
         static void DrawLine(Vector2 from, Vector2 to, Color color)

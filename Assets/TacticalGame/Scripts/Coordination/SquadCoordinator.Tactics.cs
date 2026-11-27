@@ -126,7 +126,7 @@ namespace TacticalGame.Coordination
             bool changed = roles.Count != next.Count;
             foreach (var pair in next)
                 if (!roles.TryGetValue(pair.Key, out var oldRole) || oldRole != pair.Value)
-                { metrics.RoleChanges++; changed = true; Log(pair.Key + " role: " + pair.Value); }
+                { metrics.RoleChanges++; changed = true; Log(pair.Key + " role: " + pair.Value, isRoleAssignment: true); }
             roles.Clear(); foreach (var pair in next) roles.Add(pair.Key, pair.Value);
             if (changed) TacticalStateChanged?.Invoke();
         }
@@ -341,10 +341,10 @@ namespace TacticalGame.Coordination
             TickClaims(); TickObstructions();
         }
 
-        void Log(string message)
+        void Log(string message, bool isRoleAssignment = false)
         {
             if (debugEvents.Count == 16) debugEvents.RemoveAt(0);
-            debugEvents.Add(new SquadDebugEvent(Time.time, message));
+            debugEvents.Add(new SquadDebugEvent(Time.time, message, isRoleAssignment));
         }
     }
 }

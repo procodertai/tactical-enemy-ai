@@ -14,7 +14,8 @@ namespace TacticalGame
         public bool showOverlay = true;
         public EnemyAction CurrentAction { get; private set; }
         public bool HasDecision => initialized;
-        public string SharedSightingSource { get; private set; }
+        public SightingReport? TeammateSighting { get; private set; }
+        public string SharedSightingSource => TeammateSighting?.ReporterId;
         public string LastSwitch { get; private set; } = "Waiting for mission";
         public ActionScore[] Scores { get; private set; }
         public int DecisionCount { get; private set; }
@@ -24,6 +25,8 @@ namespace TacticalGame
         TargetDummy target;
         TacticalMovement movement;
         UtilityInputs inputs;
+        const float TeammateMemorySeconds = 20f;
+        SightingReport? rememberedTeammateSighting;
         float decisionLeft, held;
         bool initialized;
         bool showGodViewScores;
@@ -53,7 +56,8 @@ namespace TacticalGame
                 else showOverlay = !showOverlay;
             }
             useGUILayout = game != null && game.GodView ? showGodViewScores : showOverlay;
-            SharedSightingSource = null;
+            string previousSource = SharedSightingSource;
+            TeammateSighting = null;
             if (game == null || game.State != RoundState.Playing || !target.IsAlive)
             {
                 if (game == null || game.State != RoundState.Paused || !target.IsAlive) movement?.Stop();
@@ -65,14 +69,8 @@ namespace TacticalGame
             weapon.Tick(dt);
             var observation = observations.Observe(weapon.range);
             var squad = target.SquadCoordinator;
-            var knowledge = observation.KnownTarget;
             bool chaseOnly = game.useUtilitySquad && game.AiMode == GuardAiMode.ChaseOnly;
-            if (!chaseOnly && !observation.Visible && squad != null && squad.TryGetSharedSighting(out var shared) &&
-                (!knowledge.HasValue || shared.Report.ObservedAt > knowledge.Value.ObservedAt))
-            {
-                knowledge = shared.Report;
-                SharedSightingSource = shared.Report.ReporterId;
-            }
+            var knowledge = ResolveKnowledge(observation, chaseOnly ? null : squad);
             movement?.RefreshClaim();
             held += dt; decisionLeft -= dt;
             inputs = new UtilityInputs { HealthFraction = target.health.Current / target.health.maximum,
@@ -90,12 +88,14 @@ namespace TacticalGame
             // Availability changes bypass the normal decision interval and commitment.
             bool invalid = (CurrentAction == EnemyAction.Fire && !UtilityScorer.CanFire(inputs)) ||
                 (movement != null && !movement.CanSelect(CurrentAction));
-            if (!weapon.IsReloading && (decisionLeft <= 0f || invalid || !initialized))
+            bool respondToSighting = SharedSightingSource != null && SharedSightingSource != previousSource;
+            if (!weapon.IsReloading && (decisionLeft <= 0f || invalid || !initialized || respondToSighting))
             {
                 long started = Stopwatch.GetTimestamp();
                 Scores = chaseOnly ? null : UtilityScorer.Evaluate(inputs);
                 var next = chaseOnly ? UtilityScorer.SelectChaseOnly(inputs)
-                    : UtilityScorer.Select(Scores, CurrentAction, initialized, held, minimumHold, switchMargin);
+                    : UtilityScorer.Select(Scores, CurrentAction, initialized && !(respondToSighting && CurrentAction == EnemyAction.Hold),
+                        held, minimumHold, switchMargin);
                 decisionTicks += Stopwatch.GetTimestamp() - started;
                 DecisionCount++;
                 if (!initialized || next != CurrentAction)
@@ -107,7 +107,7 @@ namespace TacticalGame
                 }
                 decisionLeft = decisionInterval;
             }
-            movement?.Step(CurrentAction, knowledge, !chaseOnly);
+            movement?.Step(CurrentAction, knowledge, !chaseOnly, TeammateSighting.HasValue);
             if (weapon.IsReloading) return;
             if (CurrentAction == EnemyAction.Reload) { weapon.TryReload(); return; }
             if (CurrentAction == EnemyAction.Fire)
@@ -121,6 +121,38 @@ namespace TacticalGame
                 Face(knowledge.Value.ObservedPosition, dt);
         }
 
+        SightingReport? ResolveKnowledge(EnemyObservation observation, SquadCoordinator squad)
+        {
+            var local = observation.KnownTarget;
+            if (squad == null || !squad.CoordinationEnabled)
+            {
+                rememberedTeammateSighting = null;
+                return local;
+            }
+
+            bool hasLiveSighting = squad.TryGetSharedSighting(out var shared);
+            if (hasLiveSighting)
+                rememberedTeammateSighting = shared.Report.ReporterId == target.EnemyId ? (SightingReport?)null : shared.Report;
+            if (rememberedTeammateSighting.HasValue)
+            {
+                var remembered = rememberedTeammateSighting.Value;
+                if (Time.time - remembered.ObservedAt > TeammateMemorySeconds ||
+                    (local.HasValue && observation.KnownTargetFromVision && local.Value.ObservedAt >= remembered.ObservedAt))
+                    rememberedTeammateSighting = null;
+            }
+            if (observation.Visible) return local;
+
+            var received = rememberedTeammateSighting;
+            // A guard can still use its own fresh broadcast if it has lost its local observation.
+            if (hasLiveSighting && shared.Report.ReporterId == target.EnemyId) received = shared.Report;
+            if (!received.HasValue) return local;
+            bool fromTeammate = received.Value.ReporterId != target.EnemyId;
+            if (local.HasValue && (observation.KnownTargetFromVision || !fromTeammate) &&
+                local.Value.ObservedAt >= received.Value.ObservedAt) return local;
+            if (fromTeammate) TeammateSighting = received;
+            return received;
+        }
+
         void Face(Vector3 point, float deltaTime)
         {
             Vector3 facing = point - transform.position;
@@ -131,7 +163,7 @@ namespace TacticalGame
 
         void OnDisable()
         {
-            SharedSightingSource = null;
+            TeammateSighting = rememberedTeammateSighting = null;
             movement?.Stop();
             if (weapon != null) { weapon.StopAiming(); weapon.HideEffects(); }
         }
@@ -147,7 +179,11 @@ namespace TacticalGame
             GUILayout.Label(perception != null ? $"Perception (R4): {perception.State}{(perception.CanSeeTarget ? ", sees player" : "")}" : "Perception: not connected");
             GUILayout.Label($"Health {inputs.HealthFraction:P0} | Ammo {weapon.Ammo}/{weapon.magazineSize} + {weapon.Reserve}");
             GUILayout.Label($"Visible {inputs.Visible} | Distance {inputs.Distance:F1}m | Range {weapon.range:F1}m");
-            GUILayout.Label(inputs.Role + " / " + CurrentAction + (weapon.IsReloading ? " (finishing reload)" : ""));
+            string role = GuardPerception.DebugView ? inputs.Role + " / " : "";
+            GUILayout.Label(role + CurrentAction + (weapon.IsReloading ? " (finishing reload)" : ""));
+            if (SharedSightingSource != null) GUILayout.Label("Using Guard " + SharedSightingSource + "'s shared sighting");
+            if (tacticalNavigation != null && tacticalNavigation.TryGetRouteGoal(out var destination))
+                GUILayout.Label("Moving to " + destination.ToString("F1"));
             if (!weapon.Active) GUILayout.Label("Combat suspended or enemy defeated");
             if (Scores != null) foreach (var score in Scores)
                 GUILayout.Label($"{score.Action}: {(score.Available ? score.Score.ToString("F2") : "unavailable")} — {score.Reason}");

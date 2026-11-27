@@ -9,6 +9,7 @@ namespace TacticalGame
         public Vector3 AimPoint;
         public float Distance;
         public SightingReport? KnownTarget;
+        public bool KnownTargetFromVision;
     }
 
     // Teammates can replace this component with a perception-backed subclass.

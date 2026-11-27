@@ -36,7 +36,7 @@ The original preview under `Builds/Compatibility2021` predates the integrated sq
 | F4 | Open or close the isolated squad example while the panel is open |
 | F5 | Toggle coordination while the panel is open |
 | F6 | Choose Squad or Chase Only on the briefing screen |
-| F7 | Toggle guard perception debug overlays in first person and on the map |
+| F7 | Toggle awareness bars, assigned roles, vision cones, and last known positions |
 | Hold T | Temporarily show objective markers |
 | Escape | Pause / resume and release the mouse |
 

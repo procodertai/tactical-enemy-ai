@@ -175,7 +175,9 @@ namespace TacticalGame.Coordination
     {
         public float Time { get; }
         public string Message { get; }
-        public SquadDebugEvent(float time, string message) { Time = time; Message = message; }
+        public bool IsRoleAssignment { get; }
+        public SquadDebugEvent(float time, string message, bool isRoleAssignment = false)
+        { Time = time; Message = message; IsRoleAssignment = isRoleAssignment; }
     }
 
     public sealed class SquadMetrics

@@ -44,16 +44,16 @@ namespace TacticalGame
         public float maxSoundError = 3f;
 
         [Header("Damage")]
-        [Tooltip("Being shot fully alerts the guard to the shooter's position and informs the squad")]
+        [Tooltip("Taking damage raises awareness. A confirmed sighting still requires direct vision.")]
         public bool alertOnDamage = true;
 
         [Header("Debug / demo")]
         [Tooltip("Cones are drawn in the Game view only while the perception debug view (F7) is on")]
         public bool drawCones = true;
-        [Tooltip("Debug view: awareness bar and role for every guard. Normal play: a ? or ! over guards you can actually see")]
+        [Tooltip("Draw the guard's awareness display and alert icons")]
         public bool showOverlay = true;
 
-        // F7 (GameSession) toggles this. Off by default so cones and bars do not reveal guards through walls.
+        // F7 shows awareness bars, roles, and perception geometry.
         public static bool DebugView;
 
         public float Awareness { get; private set; }
@@ -62,9 +62,12 @@ namespace TacticalGame
         public bool InPeripheralOnly { get; private set; }
         public bool HasLastKnown { get; private set; }
         public Vector3 LastKnownPosition { get; private set; }
+        public bool LastKnownFromVision { get; private set; }
+        public float LastKnownAt { get; private set; } = float.NegativeInfinity;
         public float TimeSinceLastSeen => Time.time - lastSeenAt;
         public float LastStimulusAt => lastStimulusAt;
         public event Action<AwarenessState, AwarenessState> StateChanged;
+        public bool ShowsAwarenessOverlay => DebugView && showOverlay && isActiveAndEnabled && Active();
 
         static readonly List<GuardPerception> All = new List<GuardPerception>();
         static Material lineMaterial;
@@ -77,6 +80,9 @@ namespace TacticalGame
         float lastSeenAt = float.NegativeInfinity;
         float lastStimulusAt = float.NegativeInfinity;
         float visibleFraction;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetDebugView() => DebugView = false;
 
         // Call from anywhere to make noise: GuardPerception.BroadcastNoise(pos, 25f);
         public static void BroadcastNoise(Vector3 position, float radius, float boost = -1f)
@@ -167,7 +173,8 @@ namespace TacticalGame
             InPeripheralOnly = peripheral;
             LastKnownPosition = player.transform.position;
             HasLastKnown = true;
-            lastSeenAt = lastStimulusAt = Time.time;
+            LastKnownFromVision = true;
+            LastKnownAt = lastSeenAt = lastStimulusAt = Time.time;
         }
 
 
@@ -215,18 +222,15 @@ namespace TacticalGame
             return first == null || first.transform.IsChildOf(player.transform);
         }
 
-        // ---- DAMAGE: a hit gives the shooter's position immediately ----
+        // Damage raises awareness and can confirm a sighting when the guard sees the shooter.
         void OnDamaged(float amount)
         {
             if (!alertOnDamage || !isActiveAndEnabled || !Active()) return;
-            LastKnownPosition = player.transform.position;
-            HasLastKnown = true;
+            EvaluateSight();
             lastStimulusAt = Time.time;
             Awareness = 1f;
             RefreshState();
-            var squad = dummy != null ? dummy.SquadCoordinator : null;
-            if (squad != null && squad.CoordinationEnabled)
-                squad.ReportSighting(new SightingReport(dummy.EnemyId, LastKnownPosition, Time.time));
+            ShareSighting();
         }
 
         // ---- HEARING: event based, only gives a position to investigate ----
@@ -245,6 +249,8 @@ namespace TacticalGame
             {
                 LastKnownPosition = EstimateSoundSource(position, distance, walls);
                 HasLastKnown = true;
+                LastKnownFromVision = false;
+                LastKnownAt = Time.time;
             }
             lastStimulusAt = Time.time;
             Awareness = Mathf.Clamp01(Awareness + (boost >= 0f ? boost : noiseAwarenessBoost));
@@ -290,7 +296,7 @@ namespace TacticalGame
             return Mathf.Min(walls, 3);
         }
 
-        // Player-facing icons are drawn only when the camera has a clear view of this guard.
+        // First-person labels need a clear view unless perception debug is enabled.
         bool VisibleFrom(Camera cam)
         {
             Vector3 from = cam.transform.position;
@@ -381,7 +387,7 @@ namespace TacticalGame
         void OnRenderObject()
         {
             if (!drawCones || !DebugView || !Application.isPlaying || !Active()) return;
-            if (Camera.current == GameSession.Instance.GodViewCamera) return;
+            if (Camera.current != GameSession.Instance.ActiveCamera) return;
             if (lineMaterial == null)
             {
                 Shader shader = Shader.Find("Hidden/Internal-Colored");
@@ -418,12 +424,13 @@ namespace TacticalGame
             GL.PopMatrix();
         }
 
+        GUIStyle stateIconStyle;
         GUIStyle roleLabelStyle;
-        GUIStyle iconStyle;
         static readonly string[] StateLabels =
-            { "Unaware", "Unaware (sees)", "Suspicious", "Suspicious (sees)", "Alerted", "Alerted (sees)" };
+            { "Unaware", "Glimpse", "Suspicious", "Suspicious · glimpse", "Alerted", "Alerted · sees you" };
         static string[] roleNames;
         static readonly GUIContent overlayContent = new GUIContent(); // reused: GUI.Label(string) allocates
+        internal string AwarenessLabel => StateLabels[(int)State * 2 + (CanSeeTarget ? 1 : 0)];
 
         static void OverlayLabel(Rect rect, string value, GUIStyle style = null)
         {
@@ -449,38 +456,75 @@ namespace TacticalGame
         // Called by GameHud during its repaint (one IMGUI pass for the whole HUD instead of one per guard).
         public void DrawOverlay()
         {
-            if (!showOverlay || !Application.isPlaying || !Active()) return;
-            var game = GameSession.Instance;
-            if (game.GodView) return;
-            Camera cam = game.ActiveCamera;
-            if (cam == null) return;
-            Vector3 sp = cam.WorldToScreenPoint(transform.position + Vector3.up * (eyeHeight + .9f));
-            if (sp.z < 0f || sp.z > 60f) return;
-            if (!DebugView) { DrawStateIcon(cam, sp); return; }
-            float x = sp.x - 40f, y = Screen.height - sp.y;
-            var bar = new Rect(x, y, 80f, 8f);
+            if (!DebugView)
+            {
+                if (State != AwarenessState.Unaware && TryGetGuardOverlayPoint(out var iconPoint))
+                    DrawStateIcon(new Rect(iconPoint.x - 20f, iconPoint.y - 40f, 40f, 36f));
+                return;
+            }
+            if (!TryGetAwarenessOverlayPoint(out var point)) return;
+            var bar = new Rect(point.x - 40f, point.y, 80f, 8f);
             Color old = GUI.color;
-            GUI.color = new Color(0f, 0f, 0f, .6f);
-            GUI.DrawTexture(bar, Texture2D.whiteTexture);
-            GUI.color = StateColor();
-            GUI.DrawTexture(new Rect(x + 1f, y + 1f, 78f * Awareness, 6f), Texture2D.whiteTexture);
+            DrawAwarenessBar(bar);
             GUI.color = Color.white;
-            OverlayLabel(new Rect(x - 10f, y - 20f, 140f, 20f), StateLabels[(int)State * 2 + (CanSeeTarget ? 1 : 0)]);
+            var status = new Rect(bar.x - 10f, bar.y - 20f, 140f, 20f);
+            if (State != AwarenessState.Unaware)
+            {
+                var icon = new Rect(bar.center.x - 20f, bar.yMin - 40f, 40f, 36f);
+                DrawStateIcon(icon);
+                status.y = icon.yMin - status.height;
+            }
+            OverlayLabel(status, AwarenessLabel);
             DrawRoleLabel(bar);
             GUI.color = old;
         }
 
-        void DrawStateIcon(Camera cam, Vector3 screenPoint)
+        void DrawStateIcon(Rect rect)
         {
-            if (State == AwarenessState.Unaware || !VisibleFrom(cam)) return;
-            if (iconStyle == null)
-                iconStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 26, fontStyle = FontStyle.Bold };
+            if (stateIconStyle == null)
+                stateIconStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 26, fontStyle = FontStyle.Bold };
+
+            string symbol = State == AwarenessState.Alerted ? "!" : "?";
             Color old = GUI.color;
-            var rect = new Rect(screenPoint.x - 20f, Screen.height - screenPoint.y - 30f, 40f, 36f);
             GUI.color = new Color(0f, 0f, 0f, .75f);
-            OverlayLabel(new Rect(rect.x + 2f, rect.y + 2f, rect.width, rect.height), State == AwarenessState.Alerted ? "!" : "?", iconStyle);
+            OverlayLabel(new Rect(rect.x + 2f, rect.y + 2f, rect.width, rect.height), symbol, stateIconStyle);
             GUI.color = StateColor();
-            OverlayLabel(rect, State == AwarenessState.Alerted ? "!" : "?", iconStyle);
+            OverlayLabel(rect, symbol, stateIconStyle);
+            GUI.color = old;
+        }
+
+        public bool TryGetAwarenessOverlayPoint(out Vector2 point)
+        {
+            point = default;
+            return DebugView && TryGetGuardOverlayPoint(out point);
+        }
+
+        bool TryGetGuardOverlayPoint(out Vector2 point)
+        {
+            point = default;
+            if (!showOverlay || !isActiveAndEnabled || !Active()) return false;
+            var game = GameSession.Instance;
+            var camera = game.ActiveCamera;
+            // God View places the bar inside its own guard badge.
+            if (game.GodView || camera == null) return false;
+            Vector3 screen = camera.WorldToScreenPoint(transform.position + Vector3.up * (eyeHeight + .9f));
+            if (screen.z <= camera.nearClipPlane || screen.z > camera.farClipPlane ||
+                screen.x < 0f || screen.x > Screen.width || screen.y < 0f || screen.y > Screen.height) return false;
+            if (game.FirstPerson && !DebugView && !VisibleFrom(camera)) return false;
+            point = new Vector2(screen.x, Screen.height - screen.y);
+            return true;
+        }
+
+        internal void DrawAwarenessBar(Rect bar)
+        {
+            Color old = GUI.color;
+            GUI.color = new Color(.2f, .25f, .29f, .94f);
+            GUI.DrawTexture(bar, Texture2D.whiteTexture);
+            if (Awareness > 0f)
+            {
+                GUI.color = StateColor();
+                GUI.DrawTexture(new Rect(bar.x + 1f, bar.y + 1f, (bar.width - 2f) * Awareness, bar.height - 2f), Texture2D.whiteTexture);
+            }
             GUI.color = old;
         }
 

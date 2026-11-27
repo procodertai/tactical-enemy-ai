@@ -11,7 +11,7 @@ namespace TacticalGame
         readonly PathMover navigator;
         readonly GuardScout scout;
         DestinationClaim? claim;
-        Vector3 markerPosition;
+        Vector3 markerPosition, markerSighting;
         Vector3 investigationPoint;
         EnemyAction markerAction;
         int requestId;
@@ -52,7 +52,7 @@ namespace TacticalGame
             if (scout != null) scout.UseUtilityControl();
         }
 
-        public void Step(EnemyAction action, SightingReport? knowledge, bool allowScouting)
+        public void Step(EnemyAction action, SightingReport? knowledge, bool allowScouting, bool followingTeammateSighting)
         {
             if (allowScouting && scout != null && scout.isActiveAndEnabled)
             {
@@ -78,20 +78,31 @@ namespace TacticalGame
             var target = knowledge.Value;
             if (MarkerFor(action, out var kind) && Squad != null && Squad.CoordinationEnabled)
             {
-                if (claim.HasValue && markerAction == action && (navigator.IsMoving || AtMarker)) return;
-                if (claim.HasValue && markerAction != action)
+                bool advancing = followingTeammateSighting && (action == EnemyAction.Flank || action == EnemyAction.Support);
+                if (claim.HasValue)
                 {
+                    if (markerAction == action)
+                    {
+                        if (!advancing && (navigator.IsMoving || AtMarker)) return;
+                        if (advancing && navigator.IsMoving &&
+                            ((markerSighting - target.ObservedPosition).sqrMagnitude < 4f ||
+                                AdvancesTowardSighting(markerPosition, target.ObservedPosition))) return;
+                    }
                     ReleaseClaim();
                     nextAttempt = 0f;
                 }
                 if (Time.time < nextAttempt || !CanSelect(action)) return;
-                ReleaseClaim();
                 nextAttempt = Time.time + .65f;
-                if (TryMoveToMarker(action, kind, target) ||
-                    (kind == MarkerKind.Fallback && TryMoveToMarker(action, MarkerKind.Cover, target))) return;
+                if (TryMoveToMarker(action, kind, target, advancing) ||
+                    (kind == MarkerKind.Fallback && TryMoveToMarker(action, MarkerKind.Cover, target, false))) return;
                 // Let the scorer choose a different action while occupied or unreachable markers cool down.
                 retryAfter[action] = Time.time + 2f;
-                navigator.Stop();
+                if (advancing)
+                {
+                    nextAttempt = Time.time;
+                    Investigate(target.ObservedPosition);
+                }
+                else navigator.Stop();
                 return;
             }
 
@@ -119,7 +130,7 @@ namespace TacticalGame
             navigator.Stop();
         }
 
-        bool TryMoveToMarker(EnemyAction action, MarkerKind kind, SightingReport target)
+        bool TryMoveToMarker(EnemyAction action, MarkerKind kind, SightingReport target, bool mustAdvance)
         {
             IPositioningProvider positioning = Positioning.Instance;
             if (positioning == null) return false;
@@ -127,7 +138,8 @@ namespace TacticalGame
             foreach (var candidate in positioning.GetReachableCandidates(guard.EnemyId, kind, target))
             {
                 if (candidate.MarkerId == failedMarker && Time.time < avoidMarkerUntil) continue;
-                if (IsDefensive(action) && squad.IsAtDestination(guard.Position, candidate.Position)) continue;
+                if ((mustAdvance || IsDefensive(action)) && squad.IsAtDestination(guard.Position, candidate.Position)) continue;
+                if (mustAdvance && !AdvancesTowardSighting(candidate.Position, target.ObservedPosition)) continue;
                 var result = squad.TryReserveDestination(guard.EnemyId, candidate.MarkerId);
                 if (result != DestinationReservationResult.Granted && result != DestinationReservationResult.AlreadyOwned) continue;
                 if (!squad.TryGetDestinationClaim(guard.EnemyId, out var reserved)) continue;
@@ -140,11 +152,25 @@ namespace TacticalGame
                 arrived = false;
                 markerAction = action;
                 markerPosition = candidate.Position;
+                markerSighting = target.ObservedPosition;
                 renewAt = Time.time + squad.ClaimRenewalInterval;
                 navigator.MoveTo(request);
+                if (mustAdvance && !navigator.IsMoving)
+                {
+                    ReleaseClaim();
+                    continue;
+                }
                 return true;
             }
             return false;
+        }
+
+        bool AdvancesTowardSighting(Vector3 destination, Vector3 sighting)
+        {
+            Vector3 fromGuard = sighting - guard.Position;
+            Vector3 fromDestination = sighting - destination;
+            fromGuard.y = fromDestination.y = 0f;
+            return fromGuard.magnitude - fromDestination.magnitude >= .6f;
         }
 
         static bool IsDefensive(EnemyAction action) => action == EnemyAction.TakeCover || action == EnemyAction.FallBack;
@@ -167,7 +193,10 @@ namespace TacticalGame
         void StartInvestigation(Vector3 destination)
         {
             investigationPoint = destination;
-            navigator.MoveTo(destination);
+            if (navigator.MoveTo(destination) && navigator.IsMoving) return;
+            var pathfinder = AStarPathfinder.Instance;
+            if (pathfinder != null && pathfinder.grid != null)
+                navigator.TryMoveToWalkableNearby(pathfinder.grid, destination, 1f, 4f);
         }
 
         public void Stop()

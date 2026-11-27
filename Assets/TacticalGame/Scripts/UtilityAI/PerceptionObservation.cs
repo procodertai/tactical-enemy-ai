@@ -26,8 +26,9 @@ namespace TacticalGame
             float distance = seen || knows
                 ? Vector3.Distance(transform.position + Vector3.up * 1.45f, point) : float.PositiveInfinity;
             SightingReport? observation = knows
-                ? new SightingReport(guard.EnemyId, perception.LastKnownPosition, perception.LastStimulusAt) : null;
-            return new EnemyObservation { AimPoint = point, Distance = distance, Visible = seen, KnownTarget = observation };
+                ? new SightingReport(guard.EnemyId, perception.LastKnownPosition, perception.LastKnownAt) : null;
+            return new EnemyObservation { AimPoint = point, Distance = distance, Visible = seen,
+                KnownTarget = observation, KnownTargetFromVision = knows && perception.LastKnownFromVision };
         }
     }
 }

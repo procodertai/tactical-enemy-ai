@@ -38,7 +38,7 @@ namespace TacticalGame
         Health health;
         BasicGuard basic;
         Vector3 lastSeen, lastDir, prevPlayer;
-        bool hasPrev, waiting;
+        bool hasPrev, waiting, firstPatrolLeg;
         float aware, lostTimer, waitUntil, nextRepath, searchEnds;
         bool utilityControlled, utilityScouting, hasSearchCenter, searchedCenter;
         Vector3 searchCenter, lastSearchCenter;
@@ -152,12 +152,19 @@ namespace TacticalGame
         void DoPatrol(AStarPathfinder pf)
         {
             if (mover.IsMoving) return;
-            if (!waiting) { waiting = true; waitUntil = Time.time + Random.Range(waitMin, waitMax); }
+            if (!waiting)
+            {
+                waiting = true;
+                float scanSeconds = Random.Range(waitMin, waitMax);
+                waitUntil = Time.time + (firstPatrolLeg ? Mathf.Min(1.25f, scanSeconds) : scanSeconds);
+                firstPatrolLeg = false;
+            }
             transform.Rotate(0f, scanSpeed * Time.deltaTime, 0f);   // sweep the view cone
             if (Time.time < waitUntil) return;
-            waiting = false;
-            if (pf.grid.TryRandomWalkable(transform.position, patrolMin, patrolMax, out Vector3 p))
-                mover.MoveTo(p);
+            if (mover.TryMoveToWalkableNearby(pf.grid, transform.position, patrolMin, patrolMax) ||
+                mover.TryMoveToWalkableNearby(pf.grid, transform.position, 2f, Mathf.Max(2f, patrolMin)))
+                waiting = false;
+            else waitUntil = Time.time + .35f;
         }
 
         void DoChase(bool sees)
@@ -190,10 +197,10 @@ namespace TacticalGame
             if (!waiting) { waiting = true; waitUntil = Time.time + 1.5f; }
             transform.Rotate(0f, scanSpeed * Time.deltaTime, 0f);
             if (Time.time < waitUntil) return;
-            waiting = false;
             mover.speed = patrolSpeed;
-            if (pf.grid.TryRandomWalkable(lastSeen, 2f, searchRadius, out Vector3 p))
-                mover.MoveTo(p);
+            if (mover.TryMoveToWalkableNearby(pf.grid, lastSeen, 2f, searchRadius))
+                waiting = false;
+            else waitUntil = Time.time + .35f;
         }
 
         void EnterPatrol()
@@ -203,6 +210,7 @@ namespace TacticalGame
             mover.Stop();
             aware = 0f;
             waiting = false;
+            firstPatrolLeg = true;
             SetFiring(false);
         }
 

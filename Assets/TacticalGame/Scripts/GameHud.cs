@@ -158,7 +158,7 @@ namespace TacticalGame
                 Box(left, 28, 420, 90, Ink);
                 Label(left, 34, 420, 26, "GOD VIEW", 20, Cyan, true, TextAnchor.MiddleCenter);
                 var squad = game.squadCoordinator;
-                string status = squad == null || !squad.CoordinationEnabled ? "Squad coordination off" : "Squad active · No shared sighting";
+                string status = squad == null || !squad.CoordinationEnabled ? "Squad coordination off" : "Squad active · No live sighting";
                 if (squad != null && squad.TryGetSharedSighting(out var sighting))
                     status = $"Guard {sighting.Report.ReporterId} shared a sighting · {sighting.AgeSeconds:0.0}s ago";
                 Label(left, 62, 420, 23, status, 14, Color.white, false, TextAnchor.MiddleCenter);
@@ -362,7 +362,12 @@ namespace TacticalGame
                 Label(x + 39, y + 327, 460, 85, "Restore terminals A and B in either order, then extract. Hold T for directions. Armed guards cover the routes; solid walls block their shots.", 17, Muted);
                 Label(x + 39, y + 427, 470, 90, "Guards warn before firing. Use solid cover, listen for movement, and collect medical supplies when hurt.", 15, Orange);
                 if (game.useUtilitySquad && game.State == RoundState.Briefing)
-                    Label(x + 39, y + 506, 470, 26, "GUARD AI: " + (game.AiMode == GuardAiMode.Squad ? "Squad" : "Chase only") + "  [F6]", 15, Cyan, true);
+                {
+                    bool squadMode = game.AiMode == GuardAiMode.Squad;
+                    Label(x + 39, y + 506, 470, 26, squadMode
+                        ? "SQUAD · Patrols and shared sightings  [F6]"
+                        : "CHASE ONLY · Comparison mode  [F6 for Squad]", 15, squadMode ? Cyan : Orange, true);
+                }
                 Label(x + 550, y + 213, 325, 25, "FIELD CONTROLS", 13, Cyan, true);
                 Label(x + 550, y + 255, 335, 198, "WASD / arrows       Move\nMouse                      Look / aim\nShift / Space          Sprint / Jump\nLeft / Right click    Fire / Zoom in first person\nR / E                         Reload / Interact\nTab / V                    Map / 3D God View\nF3 / F7                    Squad / Perception\nEscape                     Pause", 17, Color.white);
                 Label(x + 550, y + 460, 300, 22, "LOOK SENSITIVITY", 12, Muted, true);
