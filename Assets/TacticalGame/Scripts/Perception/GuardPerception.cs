@@ -66,6 +66,7 @@ namespace TacticalGame
         public float LastKnownAt { get; private set; } = float.NegativeInfinity;
         public float TimeSinceLastSeen => Time.time - lastSeenAt;
         public float LastStimulusAt => lastStimulusAt;
+        public bool LastContactWasNoise => HasLastKnown && !LastKnownFromVision;
         public event Action<AwarenessState, AwarenessState> StateChanged;
         public bool ShowsAwarenessOverlay => DebugView && showOverlay && isActiveAndEnabled && Active();
 
