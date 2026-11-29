@@ -2,6 +2,12 @@
 
 Opened 29 November 2026, about 22:34 ICT. Delivery deadline 30 November at 18:00 ICT. This is the active delivery plan. The [previous handoff](2026-11-29-ml-data-v2-HANDOFF.md) records the training campaign. See [verification](../../VERIFICATION.md) for evidence and the [ML guide](../../ML_AI.md) for existing operator instructions.
 
+## Git state for teammates, 30 November 2026 at 06:15 ICT
+
+- `thien-ml` holds the compile-clean delivered release: Utility default, experimental ML Action, frozen model and parity fixture in `Assets/TacticalGame/Resources/ML/`.
+- The portable evidence bundle is now tracked at `Docs/evidence/ml-action-delivery.zip` (SHA-256 in `Docs/evidence/ml-action-delivery.zip.sha256`). It is the same archive as the local `Artifacts/ml-action-delivery.zip`, so a fresh clone has the model, fixture, run manifests, per-run CSVs, logs and rerun README without the ignored `Artifacts/` folder.
+- The in-progress follow-up diagnostics (step 1 below) are snapshotted on branch `thien-ml-diagnostics-wip` (commit `ca8e153`). That snapshot was taken mid-edit and **does not compile**: `MLActionComparison` calls `MLActionDiagnostics.EnableBranch`, `VerifyBranchEnd` and `BranchPrefix`, which are not written yet. Finish those three members, pass `bash Tools/check-unity-compilation.sh`, then run `TacticalGame.Editor.MLDataChecks.RunActionDiagnosticsBatch` (six-seed decision replay) or `RunActionSingleDecisionBatch` (seed 29731001, A/A control plus one Hold→Investigate substitution). Output goes to `Artifacts/ml-action-comparison/{decision-diagnostic,single-decision}-<UTC>-<id>/`. No diagnostic run had executed at snapshot time.
+
 ## Active follow-up, 30 November 2026 at 06:05 ICT
 
 The user approved a bounded follow-up after release `518f97cac79592cfd6db9dbab26e0ff8a40bea3f`. That completed release and its ZIP remain the fallback. Preserve the frozen XGBRanker, the original protocol, and the original pilot output. This follow-up has produced no new model or fresh-seed results.
