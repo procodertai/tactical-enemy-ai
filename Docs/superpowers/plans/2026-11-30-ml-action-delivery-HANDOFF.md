@@ -2,11 +2,20 @@
 
 Opened 29 November 2026, about 22:34 ICT. Delivery deadline 30 November at 18:00 ICT. This is the active delivery plan. The [previous handoff](2026-11-29-ml-data-v2-HANDOFF.md) records the training campaign. See [verification](../../VERIFICATION.md) for evidence and the [ML guide](../../ML_AI.md) for existing operator instructions.
 
+## Current state, 30 November 2026 at 05:57 ICT
+
+The primary pilot finished on 29 November before an overnight agent usage limit paused delivery work. The user resumed delivery this morning. Utility remains the default and ML Action is experimental and selectable. Both baseline means were −186 and ML Action averaged −198.17. The matched difference was −12.17 against either baseline, with a diagnostic 95% interval [−50, +13.5]. All 18 runs and six seed triplets were valid. Fire-first made the same choices as Utility in the observed pilot. ML scored 197 options and produced 120 learned decisions, 77 multiple-option decisions, 11 choices different from Utility, and zero fallbacks. See the [per-seed results](../../VERIFICATION.md#squadtacticsdemo-ml-action-delivery-pilot). No further training or evaluation is planned for this delivery.
+
+- Primary evidence, local only: `Artifacts/ml-action-comparison/pilot-20261129T155501Z-17ddbe3f/` and `Logs/action-comparison-pilot-20261129T155457Z.log`. The measured harness wall time was 6.53 seconds. Its source fingerprint was `a4df76cd71dd117e27ed786b73b29a9d9e39e1a1e8f8ffb2efd88f0b83d4bea7`. The fingerprint covers selected source/settings files and omits DynamicsManager and the package lock. Use the matching Git source and settings alongside manifest hashes when reproducing.
+- Installed Resources check passed in `Logs/action-installed-smoke-20261129T155339Z.log` with run directory `Artifacts/ml-action-comparison/installed-20261129T155341Z-2041119b/`. It used ordinary physics, Utility Strategy, and no comparison selector. The player lost on a valid run with 30 learned decisions, 58 scored options, 26 multiple-option choices, two differences from Utility, and no fallbacks. Utility decision scenarios also passed in `Logs/action-utility-decisions-20261129T155333Z.log`.
+- Final repeatability smoke passed six of six runs and all three replay pairs. Strict parity passed all 505 rows with maximum error 2.384185791 × 10⁻⁷. The independent review found no blockers and checked the 1,201-frame traces for each replay pair. Local evidence is `Artifacts/ml-action-comparison/smoke-20261129T155400Z-e9f911fc/` and `Logs/action-comparison-final-smoke-20261129T155358Z.log`.
+- The final branch delivery includes authored results, rerun source/configuration, and the model and parity fixture plus Unity metadata. Generated raw evidence and logs remain local. The portable local evidence bundle is in `Artifacts/ml-action-delivery/`, with instructions in `README.md` and per-file hashes in `SHA256SUMS`. The reviewed portable archive is `Artifacts/ml-action-delivery.zip`. The final branch push remains pending.
+
 ## Delivery scope
 
 Deliver the frozen XGBRanker through the selectable `MLAction` mode in the Unity Editor's SquadTacticsDemo, with Utility Strategy and existing forced rules. The legacy `ML` mode retains its Strategy support and action decision cadence. Substation and Rail Depot in the default build use a different AI path. The editor demo and its comparison support claims about SquadTacticsDemo only. This delivery has no new Strategy ML, cover selection, reinforcement learning, package changes, scene or build expansion, or training campaign.
 
-The candidate is `Artifacts/ml-v2-eval/ranker/action_model.json`. SHA-256, checked locally:
+The canonical candidate is `Assets/TacticalGame/Resources/ML/action_model.json`. Its prior export was under `Artifacts/ml-v2-eval/ranker/`. SHA-256, checked locally:
 
 ```text
 60b7539e885f2c0fe471a2d068389f43c79ec48e5956f3ef1163d902b5bed285
@@ -16,19 +25,34 @@ The earlier C# harness matched all 505 held-out predictions with maximum absolut
 
 ## Implementation progress
 
-The engineer finished the initial implementation and reported C# compilation and `git diff --check` passing. Links to the check logs are pending. The independent read-only review requested that smoke verify live selector calls, ML scoring and choices with multiple legal options, that the runner validate the terminal frame step, and that cleanup restore editor settings in the correct order.
+The engineer finished the initial implementation and reported C# compilation and `git diff --check` passing. Final C# compilation passed, and the full Python suite passed 150 tests with two skipped in 28.54 seconds. The earlier converter checks passed 19 tests. The independent read-only review requested that smoke verify live selector calls, ML scoring and choices with multiple legal options, that the runner validate the terminal frame step, and that cleanup restore editor settings in the correct order.
 
 The implementation preserves legacy `ML = 2` and appends `MLAction = 3`. The converter recognizes `MLAction`, and training remains filtered to Explore.
 
-### Unity checkpoint, 29 November 2026 at 22:49 ICT (15:49 UTC)
+### Historical Unity checkpoint, 29 November 2026 at 22:49 ICT (15:49 UTC)
 
-This `thien-ml` checkpoint records a compile-clean implementation with passing logic and parity checks and a failed repeatability gate. Diagnostics are in progress, and the main comparison has no results yet. The frozen model, parity fixture and run artifacts are local until model staging and delivery bundle packaging.
+This `thien-ml` checkpoint records a compile-clean implementation with passing logic and parity checks and a failed repeatability gate. At this earlier checkpoint diagnostics were in progress and the main comparison had yet to run. The frozen model, parity fixture and run artifacts are local until model staging and delivery bundle packaging.
 
 - `CheckLogicBatch` passed with exit 0. Log is `Logs/action-comparison-logic-20261129T154728Z.log`.
 - Strict Unity parity passed during smoke on all 505 rows, with maximum error 2.384185791 × 10⁻⁷ and the expected candidate hash.
 - Smoke failed its same-seed replay gate. All six runs reached the horizon at 1,200 frames with zero fallbacks and matching t0 snapshots. Paired replay rewards were −28 and −255 for Utility, −255 and −164 for Fire-first, and −255 and −255 for ML Action. Each ML replay scored 42 options and made 25 learned selections, including 17 selections with multiple legal options and 3 choices that differed from Utility. The smoke rewards are debugging evidence.
-- Failed smoke artifacts are in `Artifacts/ml-action-comparison/smoke-20261129T154745Z-8b5932fb/`. Unity log is `Logs/action-comparison-smoke-20261129T154743Z.log`. The main comparison remains pending.
-- The implementation worker is diagnosing absolute `Time.time` deadlines and initialization of spawn and seed state. After the fix and light checks, rerun `RunComparisonSmokeBatch` with the same frozen smoke seed and a new log. Preserve the failed attempt and keep the strict repeatability criteria. Review the repaired smoke before installation and the main comparison.
+- Failed smoke artifacts are in `Artifacts/ml-action-comparison/smoke-20261129T154745Z-8b5932fb/`. Unity log is `Logs/action-comparison-smoke-20261129T154743Z.log`. The main comparison was held at this point.
+- The implementation worker investigated absolute `Time.time` deadlines and initialization of spawn and seed state before tracing the first differences. The strict repeatability criteria remained in place.
+
+### Historical replay diagnosis, 29 November 2026 at 22:51 ICT (15:51 UTC)
+
+- Checkpoint `a5c3841ba819aac61bc0fc76cb08ac5948913ada` was pushed to `origin/thien-ml` and verified there. It contains the Unity comparison implementation and this handoff through the first smoke failure. The frozen inputs and run evidence remain local.
+- Diagnostic smoke reproduced the failure. Utility's recorded state, RNG, and positions match through frame 300. The frame 301 tactical Think assigns guards 01 and 02 swapped Flanker and Pinner roles. Actions first differ at frame 302, player pose at frame 316, and damage at frame 340.
+- Fire-first first swaps roles at frame 316. ML Action first shows a visibility mismatch at frame 467. Its aggregate replay outcome matches despite that difference.
+- Load `trace-0.csv` through `trace-5.csv` in `Artifacts/ml-action-comparison/smoke-20261129T154854Z-d0317345/`. The editor log is `Logs/action-comparison-diagnostic-20261129T154850Z.log`.
+- Root approved tracing each member's tactical snapshot flags and member order alongside the physics fixed-step phase. That trace led to the evaluation-only physics-step fix documented in the next milestone.
+
+### Historical repeatability milestone, 29 November 2026 at 22:53 ICT (15:53 UTC)
+
+- The expanded trace found guard 01's `HasClearShot` first changed at matching transforms and other tactic flags, with different fixed-physics phases. The evaluator advanced frames at 60 Hz while Unity physics ran at 50 Hz. Aligning the evaluation physics step with the frame step resolved the stale transform synchronization observed in the trace. The evaluator saves and restores `Time.fixedDeltaTime` and records the evaluation step in the manifest.
+- The fresh smoke passed with exit 0 and six valid horizon runs. Each policy reproduced its aggregate measurements exactly. The full 1,201-frame traces matched gameplay, RNG, poses and tactical flags. Absolute clocks and rounding of recorded relative Think times differed. Each ML Action replay scored 42 options, made 25 learned selections with 17 multiple-option decisions, differed from Utility three times, and had zero fallbacks.
+- Passing evidence is in `Artifacts/ml-action-comparison/smoke-20261129T155124Z-f975b9fe/` and `Logs/action-comparison-physics-step-20261129T155121Z.log`. The headless harness took 2.46 wall seconds. The longer planned windows were caps and conservative estimates.
+- Root approved installing the exact frozen model and parity fixture with Unity metadata in tracked `Assets/TacticalGame/Resources/ML/` and making those the runner's canonical inputs for a fresh checkout. Utility remains the default. Verify the installed interactive ML Action path, run Utility decision scenarios, and repeat the smoke against the installed inputs before final review and the primary comparison.
 
 ## Controlled comparison
 
@@ -42,13 +66,15 @@ This `thien-ml` checkpoint records a compile-clean implementation with passing l
 
 ## Acceptance checklist
 
-- [ ] Implementation and independent review confirm ordinary mode behavior, synchronous selection, shared hold rules, and the evaluation runner's policy and t0 checks.
-- [ ] Run local compilation checks and fresh Unity parity against the frozen candidate on the final pending revision. The observed initial Unity run passed on 505 rows with maximum error 2.384185791 × 10⁻⁷ against the 1e−4 threshold.
-- [ ] Run a fresh Unity smoke on separate seeds. Confirm actual arms, active ML decisions, hash, matched t0 state, repeatability, outcomes and horizon handling, and reward accounting. Check any fallback or invalid runs.
-- [ ] Install the exact candidate in `Assets/TacticalGame/Resources/ML/` after parity and smoke pass. Verify its hash and the editor demo's selectable Action-only path.
-- [ ] Run the frozen comparison. Preserve raw records, paired results with uncertainty, time and exit status, and any excluded triplets.
-- [ ] Record the resulting default and report the observed outcome honestly in `Docs/VERIFICATION.md`. Document the demo entry point and rerun commands in `Docs/ML_AI.md`.
-- [ ] Produce a portable evidence bundle since `Artifacts/` is Git-ignored. Include the exact model, its feature specification and parity fixture, the frozen run manifest, per-run data and paired report, run logs, and a README with the exact rerun commands and paths. Exclude bulky unrelated training data and credentials.
+- [x] Implementation and independent review confirm ordinary mode behavior, synchronous selection, shared hold rules, and the evaluation runner's policy and t0 checks.
+- [x] Run local compilation checks and fresh Unity parity against the frozen candidate on the final evaluated revision. Final Unity parity passed on 505 rows with maximum error 2.384185791 × 10⁻⁷ against the 1e−4 threshold.
+- [x] Pass the separate-seed repeatability smoke before candidate installation. The physics-aligned run passed all six arms and replay checks with the exact frozen candidate.
+- [x] Install the exact candidate and parity fixture in tracked `Assets/TacticalGame/Resources/ML/` with Unity metadata. Verify their hashes, check the editor demo's selectable Action-only path and Utility decisions, and rerun the smoke against the installed inputs.
+- [x] Run the frozen comparison. Preserve raw records, paired results with uncertainty, time and exit status, and any excluded triplets.
+- [x] Record the resulting default and report the observed outcome honestly in `Docs/VERIFICATION.md`. Document the demo entry point and rerun commands in `Docs/ML_AI.md`.
+- [x] Assemble and check the portable local evidence directory, including model inputs, frozen manifests, results, filtered logs, and rerun instructions.
+- [x] Verify the bundle archive and its per-file checksums. The ZIP is local at `Artifacts/ml-action-delivery.zip`.
+- [ ] Commit and push the final delivery to `origin/thien-ml` and verify the remote commit.
 
 ## Schedule and ownership
 
@@ -65,10 +91,10 @@ GPT-6.2 Sol workers own implementation, launch, review and documentation assignm
 
 ## Reproduction commands
 
-Run from the repo root. Known light commands and Unity preflight:
+From a fresh `thien-ml` checkout with the final delivery revision, run from the repo root. The Resources inputs are tracked, so no prior training output or ignored artifacts are required. Light checks and Unity preflight:
 
 ```sh
-shasum -a 256 Artifacts/ml-v2-eval/ranker/action_model.json
+shasum -a 256 Assets/TacticalGame/Resources/ML/action_{model,parity}.json
 bash Tools/check-unity-compilation.sh
 bash Tools/run-ml-parity.sh
 pgrep -fl 'Unity.app/Contents/MacOS/Unity'
@@ -85,13 +111,14 @@ action_run_stamp=$(date -u +%Y%m%dT%H%M%SZ)
 
 "$unity_editor" -batchmode -nographics -projectPath "$PWD" -executeMethod TacticalGame.Editor.MLDataChecks.CheckLogicBatch -muteGameAudio -logFile "$PWD/Logs/action-logic-$action_run_stamp.log"
 "$unity_editor" -batchmode -nographics -projectPath "$PWD" -executeMethod TacticalGame.Editor.MLDataChecks.CheckActionParityBatch -muteGameAudio -logFile "$PWD/Logs/action-parity-$action_run_stamp.log"
+"$unity_editor" -batchmode -nographics -projectPath "$PWD" -executeMethod TacticalGame.Editor.MLDataChecks.RunInstalledActionSmokeBatch -muteGameAudio -logFile "$PWD/Logs/action-installed-$action_run_stamp.log"
 "$unity_editor" -batchmode -nographics -projectPath "$PWD" -executeMethod TacticalGame.Editor.MLDataChecks.RunComparisonSmokeBatch -muteGameAudio -logFile "$PWD/Logs/action-smoke-$action_run_stamp.log"
 "$unity_editor" -batchmode -nographics -projectPath "$PWD" -executeMethod TacticalGame.Editor.MLDataChecks.RunComparisonBatch -muteGameAudio -logFile "$PWD/Logs/action-pilot-$action_run_stamp.log"
 ```
 
-The runner loads `Artifacts/ml-v2-eval/ranker/action_parity.json` with SHA-256 `624fa0074be4e14e45db1302a8b8291eaeb76a90a0974cf60211dd4947376ce5` and checks parity against the frozen candidate before either comparison. Output goes to `Artifacts/ml-action-comparison/{smoke,pilot}-<UTC timestamp>-<id>/`. Each attempt creates `manifest.txt`, `rounds.csv` and, on completion or handled failure, `summary.txt`. The manifest includes scene and source fingerprints, frozen hashes, timing, and ordered runs. The main report uses 10,000 paired bootstrap draws with seed 29731223.
+The runner loads the tracked `Assets/TacticalGame/Resources/ML/action_parity.json` with SHA-256 `624fa0074be4e14e45db1302a8b8291eaeb76a90a0974cf60211dd4947376ce5` and checks parity against the frozen candidate before either comparison. Output goes to `Artifacts/ml-action-comparison/{installed,smoke,pilot}-<UTC timestamp>-<id>/`. Each attempt creates `manifest.txt`, `rounds.csv` and, on completion or handled failure, `summary.txt`. The manifest includes scene and source fingerprints, frozen hashes, timing, and ordered runs. The main report uses 10,000 paired bootstrap draws with seed 29731223.
 
-The smoke repeats the three arms twice with seed 29731111, Amateur/Hunt, a 20-second simulated horizon, and a five-minute wall cap. It uses the first and second arm orders below, with its own seed throughout. The main pilot has a 40-second simulated horizon and a 20-minute wall cap.
+Append `-actionComparisonTrace` to the controlled smoke command to recreate its per-frame replay traces. The smoke repeats the three arms twice with seed 29731111, Amateur/Hunt, a 20-second simulated horizon, and a five-minute wall cap. It uses the first and second arm orders below, with its own seed throughout. The main pilot has a 40-second simulated horizon and a 20-minute wall cap.
 
 | Main seed | Bot skill | Bot goal | Ordered arms |
 | --- | --- | --- | --- |
@@ -104,15 +131,16 @@ The smoke repeats the three arms twice with seed 29731111, Amateur/Hunt, a 20-se
 
 ## Takeover
 
-1. Check `git status --short` and preserve existing changes. Confirm the worker's latest implementation and review state. The older handoff's training and collection commands are historical.
-2. Verify the candidate hash and recover the matching parity fixture before starting Unity. Check whether Unity or a prior batch is running and inspect its logs before launching another instance.
-3. Run the accepted parity and smoke commands in sequence. Preserve evidence after each pass. Resolve implementation or preflight failures before installation and comparison.
-4. Preserve any interrupted output. Run the approved fresh comparison against the frozen manifest in a distinct output directory. Record invalid runs with their reasons and document the scope of any rerun.
-5. Review all acceptance items before delivery. Completion means working integration, verified checks, fresh comparative evidence and reproducible artifacts. An ML win is unnecessary for completion.
+1. Check `git status --short` and preserve existing changes. Confirm the final delivery revision on `thien-ml`. The earlier handoff is historical.
+2. For replay, verify the tracked model and fixture hashes and check for an existing Unity process. Use the batch commands in sequence with a fresh log stamp. The completed primary already provides delivery evidence.
+3. Compare your run manifest and seed-triplet table with the recorded results. Record any invalid run or differences with its manifest and log.
+4. For delivery, review the portable local evidence bundle, verify the final pushed Git revision, and hand off the authored reports and bundle location. The generated raw files stay outside Git.
 
 ## Decision log
 
 - 29 November, delivery scope frozen to the XGBRanker Action candidate, the three controlled arms, and SquadTacticsDemo.
 - 29 November, evaluation design approved with fixed-step timing, direct bot control, shared hold, matched t0 checks, actual policy counters and model hash. Findings from the diagnostic run apply to its tested setup.
 - 29 November, the first smoke passed strict Unity parity and failed repeatability. Keep the same-seed gate and resolve the divergence before the evaluation.
+- 29 November, evaluation-only physics step alignment passed the repeatability gate. Proceed with the tracked Resources files and validate the installed path before the primary run.
 - Utility stays the delivery default. Changing the default requires stronger evidence and a separate review. Report any favorable comparison with its baseline, interval, and tested scope. Label unresolved gains experimental and report any poorer or unstable outcome.
+- 30 November, final branch delivery uses Utility by default and offers experimental ML Action. The completed pilot provided no clear improvement over either baseline.

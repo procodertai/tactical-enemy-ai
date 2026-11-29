@@ -14,8 +14,8 @@ namespace TacticalGame.Editor
     {
         const string ScenePath = "Assets/TacticalGame/Scenes/SquadTacticsDemo.unity";
         const string ArtifactRoot = "Artifacts/ml-action-comparison";
-        const string ModelPath = "Artifacts/ml-v2-eval/ranker/action_model.json";
-        const string ParityPath = "Artifacts/ml-v2-eval/ranker/action_parity.json";
+        const string ModelPath = "Assets/TacticalGame/Resources/ML/action_model.json";
+        const string ParityPath = "Assets/TacticalGame/Resources/ML/action_parity.json";
         const string ModelHash = "60b7539e885f2c0fe471a2d068389f43c79ec48e5956f3ef1163d902b5bed285";
         const string ParityHash = "624fa0074be4e14e45db1302a8b8291eaeb76a90a0974cf60211dd4947376ce5";
         const string DifficultyPref = "SquadDemoDifficulty";
@@ -24,7 +24,7 @@ namespace TacticalGame.Editor
         const int MainSeconds = 40, SmokeSeconds = 20;
         const int FirstEvaluationSeed = 29731001, SmokeSeed = 29731111;
         const int BootstrapSeed = 29731223, BootstrapDraws = 10000;
-        const int MainWallSeconds = 20 * 60, SmokeWallSeconds = 5 * 60;
+        const int MainWallSeconds = 20 * 60, SmokeWallSeconds = 5 * 60, InstalledWallSeconds = 90;
 
         static readonly MLActionSelector[][] Orders =
         {
@@ -73,7 +73,7 @@ namespace TacticalGame.Editor
         static StreamWriter trace;
         static float traceStartTime;
         static int traceFrame;
-        static bool running, smoke, sawPlay, applied;
+        static bool running, smoke, installed, traceEnabled, sawPlay, applied;
         static string output;
         static int index;
         static double started;
@@ -82,12 +82,12 @@ namespace TacticalGame.Editor
         static bool prevOptionsEnabled, prevBackground, hadDifficulty, prevLogging;
         static EnterPlayModeOptions prevOptions;
         static int prevCaptureFramerate, prevDifficulty;
-        static float prevCaptureDt, prevMaxDelta, prevScale;
+        static float prevCaptureDt, prevFixedDt, prevMaxDelta, prevScale;
         static MLAiMode prevMode;
 
-        public static void StartBatch(bool smokeRun)
+        public static void StartBatch(bool smokeRun, bool installedMode = false)
         {
-            try { Start(smokeRun); }
+            try { Start(smokeRun, installedMode); }
             catch (Exception e) { Debug.LogError("FAIL Action comparison: " + e); EditorApplication.Exit(1); }
         }
 
@@ -111,16 +111,18 @@ namespace TacticalGame.Editor
             return model;
         }
 
-        public static void Start(bool smokeRun)
+        public static void Start(bool smokeRun, bool installedMode = false)
         {
             if (running || EditorApplication.isPlayingOrWillChangePlaymode || BotRoundRunner.Active || MLTrialRunner.Active)
                 throw new InvalidOperationException("Stop Play mode and any existing check before starting Action comparison.");
             if (!Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             candidate = LoadCandidate(out int parityRows, out double parityError);
-            plan = BuildPlan(smokeRun);
             smoke = smokeRun;
+            installed = installedMode;
+            plan = installed ? BuildInstalledPlan() : BuildPlan(smoke);
+            traceEnabled = smoke && !installed && Environment.GetCommandLineArgs().Contains("-actionComparisonTrace");
             string id = DateTime.UtcNow.ToString("yyyyMMddTHHmmss'Z'", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-            output = Path.Combine(ArtifactRoot, (smoke ? "smoke-" : "pilot-") + id);
+            output = Path.Combine(ArtifactRoot, (installed ? "installed-" : smoke ? "smoke-" : "pilot-") + id);
             Directory.CreateDirectory(output);
             WriteManifest(parityRows, parityError);
             File.WriteAllText(Path.Combine(output, "rounds.csv"), CsvHeader + "\n");
@@ -159,18 +161,32 @@ namespace TacticalGame.Editor
             return result;
         }
 
+        static List<Run> BuildInstalledPlan()
+        {
+            var scenario = new Scenario { Seed = SmokeSeed, Skill = BotSkill.Amateur, Goal = BotGoal.Hunt };
+            return new List<Run> { new Run { Scenario = scenario, Selector = MLActionSelector.Learned } };
+        }
+
+        static int WallSeconds => installed ? InstalledWallSeconds : smoke ? SmokeWallSeconds : MainWallSeconds;
+
         static void ApplyEnvironment()
         {
             prevCaptureFramerate = Time.captureFramerate; prevCaptureDt = Time.captureDeltaTime;
+            prevFixedDt = Time.fixedDeltaTime;
             prevMaxDelta = Time.maximumDeltaTime; prevScale = Time.timeScale;
             prevBackground = Application.runInBackground;
             hadDifficulty = PlayerPrefs.HasKey(DifficultyPref);
             prevDifficulty = PlayerPrefs.GetInt(DifficultyPref, (int)DemoDifficulty.Medium);
             applied = true;
             Application.runInBackground = true;
-            Time.captureFramerate = FramesPerSecond;
-            Time.captureDeltaTime = Step;
-            Time.maximumDeltaTime = .1f;
+            if (!installed)
+            {
+                Time.captureFramerate = FramesPerSecond;
+                Time.captureDeltaTime = Step;
+                // Keep collision transforms on the same cadence after every fresh scene load.
+                Time.fixedDeltaTime = Step;
+                Time.maximumDeltaTime = .1f;
+            }
             Time.timeScale = 1f;
             PlayerPrefs.SetInt(DifficultyPref, (int)DemoDifficulty.Medium);
         }
@@ -179,7 +195,7 @@ namespace TacticalGame.Editor
         {
             try
             {
-                if (EditorApplication.timeSinceStartup - started >= (smoke ? SmokeWallSeconds : MainWallSeconds))
+                if (EditorApplication.timeSinceStartup - started >= WallSeconds)
                     throw new TimeoutException("Action comparison reached its wall-time cap.");
                 if (!EditorApplication.isPlaying)
                 {
@@ -216,7 +232,8 @@ namespace TacticalGame.Editor
                 index++;
                 if (index == plan.Count)
                 {
-                    if (smoke) VerifySmokeReplay();
+                    if (installed) VerifyInstalledMode();
+                    else if (smoke) VerifySmokeReplay();
                     Finish(null);
                     return;
                 }
@@ -234,6 +251,8 @@ namespace TacticalGame.Editor
             if (director == null || game.State != RoundState.Briefing)
                 throw new InvalidOperationException("Action comparison requires the demo director in a fresh scene briefing.");
 
+            if (installed && MLDataLogger.Mode != MLAiMode.UtilityAI)
+                throw new InvalidOperationException("Default policy was not Utility AI at normal Play startup.");
             MLDataLogger.Enabled = false;
             MLDataLogger.Mode = run.Selector == MLActionSelector.Learned ? MLAiMode.MLAction : MLAiMode.UtilityAI;
             UnityEngine.Random.InitState(run.Scenario.Seed);
@@ -242,8 +261,9 @@ namespace TacticalGame.Editor
 
             live = new Row { Run = run };
             taken = 0f; deaths = 0;
-            policy = director.BeginActionComparison(game, run.Selector, candidate, profile, run.Scenario.Goal, run.Scenario.Seed,
-                (smoke ? SmokeSeconds : MainSeconds) * FramesPerSecond, Step);
+            MLActionSelector? explicitSelector = installed ? null : run.Selector;
+            policy = director.BeginBotEvaluation(game, explicitSelector, installed ? null : candidate, profile, run.Scenario.Goal,
+                run.Scenario.Seed, smoke ? SmokeSeconds : MainSeconds, installed ? 0f : Step);
             guardHealth = director.Guards.Select(g => g.GetComponent<TargetDummy>().health).ToArray();
             weapons = director.Guards.Select(g => g.GetComponent<EnemyWeapon>()).ToArray();
             foreach (var health in guardHealth)
@@ -255,7 +275,7 @@ namespace TacticalGame.Editor
             var bot = director.Bot;
             if (guardHealth.Length == 0 || !director.Manual || bot == null || !bot.enabled || !game.player.BotDriven
                 || game.player.health.invulnerable || director.Tactician.Difficulty != DemoDifficulty.Medium
-                || !policy.UsesUtilityStrategy || director.Tactician.ScoreOverride != null || policy.ComparisonSelector != run.Selector)
+                || !policy.UsesUtilityStrategy || director.Tactician.ScoreOverride != null || policy.ComparisonSelector != explicitSelector)
                 throw new InvalidOperationException("Action comparison scene setup invariant failed.");
             live.StartSnapshot = Snapshot(game, director, bot);
             live.Effective = run.Selector == MLActionSelector.Learned && policy.ActionMissing ? "UtilityFallback" : Label(run.Selector);
@@ -267,10 +287,10 @@ namespace TacticalGame.Editor
             if (Snapshots.TryGetValue(run.Scenario.Seed, out string prior) && prior != live.StartSnapshot)
                 throw new InvalidOperationException("Initial state differs across policies for seed " + run.Scenario.Seed);
             Snapshots[run.Scenario.Seed] = live.StartSnapshot;
-            if (smoke)
+            if (traceEnabled)
             {
                 trace = File.CreateText(Path.Combine(output, "trace-" + index + ".csv"));
-                trace.WriteLine("frame,time,level_time,round_time,random,player_pose,camera_pose,pitch,player_health,player_ammo,player_shots,bot_intent,play,play_held,think_at_relative,contact_version,contact,policy_selections,guard0,guard1,guard2");
+                trace.WriteLine("frame,time,level_time,round_time,fixed_time,fixed_delta,auto_sync,random,player_pose,camera_pose,pitch,player_health,player_ammo,player_shots,bot_intent,play,play_held,think_at_relative,contact_version,contact,policy_selections,guard0,guard1,guard2");
                 traceStartTime = Time.time;
                 traceFrame = -1;
                 TraceFrame();
@@ -288,20 +308,26 @@ namespace TacticalGame.Editor
             var squad = director.Tactician;
             var fields = new List<string>
             {
-                Values(traceFrame, Time.time, Time.timeSinceLevelLoad, game.Elapsed),
+                Values(traceFrame, Time.time, Time.timeSinceLevelLoad, game.Elapsed, Time.fixedTime, Time.fixedDeltaTime,
+                    Physics.autoSyncTransforms),
                 Csv(JsonUtility.ToJson(UnityEngine.Random.state)), Csv(Pose(player.transform)), Csv(Pose(player.viewCamera.transform)),
                 Values(player.Pitch, player.health.Current, player.rifle.Ammo, game.ShotsFired, director.Bot.Intent, squad.CurrentPlay,
                     squad.Held, (float)ThinkAt.GetValue(squad) - traceStartTime, squad.ContactVersion),
                 Csv(Point(squad.SharedTarget)), Values(policy.Decisions),
             };
-            foreach (var guard in director.Guards)
+            for (int i = 0; i < director.Guards.Count; i++)
             {
+                var guard = director.Guards[i];
                 var target = guard.GetComponent<TargetDummy>();
                 var p = guard.GetComponent<GuardPerception>();
+                var members = squad.LastSnapshot.Members;
+                var m = members == null ? default : members[i];
                 fields.Add(Csv(Values(guard.Id, Pose(guard.transform), Pose(target.body), guard.Role, guard.CurrentAction,
                     guard.Ammo, target.health.Current, guard.LastDemoDecision.AvailMove, guard.LastDemoDecision.AvailFire,
                     guard.LastDemoDecision.AvailReload, guard.LastDemoDecision.Forced, p != null && p.CanSeeTarget,
-                    p != null ? p.Awareness : -1f, guard.DemoDestination.HasValue ? Point(guard.DemoDestination.Value) : "")));
+                    p != null ? p.Awareness : -1f, guard.DemoDestination.HasValue ? Point(guard.DemoDestination.Value) : "",
+                    m.Alive, m.HasClearShot, m.CanCover, m.NeedsCover, m.SeesPlayer, m.Ammo, m.Health,
+                    m.Flank.HasValue ? Point(m.Flank.Value) : "")));
             }
             trace.WriteLine(string.Join(",", fields));
         }
@@ -426,7 +452,7 @@ namespace TacticalGame.Editor
             var lines = new List<string>
             {
                 "experiment=action-selector-pilot-v1",
-                "mode=" + (smoke ? "repeatability-smoke" : "pilot"),
+                "mode=" + (installed ? "installed-mode-smoke" : smoke ? "repeatability-smoke" : "pilot"),
                 "unity=" + Application.unityVersion,
                 "scene=" + ScenePath,
                 "scene_sha256=" + Hash(File.ReadAllBytes(ScenePath)),
@@ -439,10 +465,12 @@ namespace TacticalGame.Editor
                 "parity_max_error=" + Format(parityError),
                 "difficulty=Medium",
                 "time_scale=1",
-                "capture_framerate=" + FramesPerSecond,
-                "step_s=" + Format(Step),
-                "horizon_frames=" + (smoke ? SmokeSeconds : MainSeconds) * FramesPerSecond,
-                "wall_cap_s=" + (smoke ? SmokeWallSeconds : MainWallSeconds),
+                "capture_framerate=" + (installed ? "ordinary" : FramesPerSecond.ToString(CultureInfo.InvariantCulture)),
+                "step_s=" + (installed ? "ordinary" : Format(Step)),
+                "physics_fixed_step_s=" + (installed ? "ordinary" : Format(Step)),
+                "horizon_s=" + (smoke ? SmokeSeconds : MainSeconds),
+                "wall_cap_s=" + WallSeconds,
+                "trace=" + traceEnabled,
                 "strategy=Utility",
                 "fire_first=legal Fire else Utility",
                 "hold_s=" + Format(MLExplore.HoldSeconds),
@@ -456,9 +484,18 @@ namespace TacticalGame.Editor
             File.WriteAllLines(Path.Combine(output, "manifest.txt"), lines);
         }
 
+        static bool LearnedScoredMultipleOptions(Row r) => r.Run.Selector == MLActionSelector.Learned && r.Valid
+            && r.Opportunities > 0 && r.Learned > 0 && r.Scored > r.Learned;
+
+        static void VerifyInstalledMode()
+        {
+            if (Rows.Count != 1 || !LearnedScoredMultipleOptions(Rows[0]))
+                throw new InvalidOperationException("Installed MLAction did not exercise a learned choice among multiple legal options.");
+        }
+
         static void VerifySmokeReplay()
         {
-            if (!Rows.Any(r => r.Run.Selector == MLActionSelector.Learned && r.Opportunities > 0 && r.Learned > 0 && r.Scored > r.Learned))
+            if (!Rows.Any(LearnedScoredMultipleOptions))
                 throw new InvalidOperationException("Smoke did not exercise a learned choice among multiple legal options.");
             foreach (MLActionSelector selector in Enum.GetValues(typeof(MLActionSelector)))
             {
@@ -504,6 +541,12 @@ namespace TacticalGame.Editor
                     + " learned=" + rows.Sum(r => r.Learned) + " multi_option=" + rows.Sum(r => r.Opportunities)
                     + " different_from_utility=" + rows.Sum(r => r.Changed));
             }
+            if (installed)
+            {
+                lines.Add(failure == null ? "Utility default verified. Installed MLAction scored legal choices with Utility strategy."
+                    : "Installed MLAction check did not pass.");
+                return lines;
+            }
             if (smoke)
             {
                 lines.Add(failure == null ? "Same-seed replay matched for all three policies." : "Same-seed replay check did not pass.");
@@ -513,7 +556,7 @@ namespace TacticalGame.Editor
             var triplets = ValidTriplets(Rows);
             lines.Add("Complete matched seed triplets " + triplets.Count + "/" + Orders.Length);
             lines.Add("Pilot at a 40-second common horizon. Paired reward differences and exploratory percentile intervals.");
-            if (!triplets.Any(t => t[2].Opportunities > 0 && t[2].Scored > t[2].Learned))
+            if (!triplets.Any(t => LearnedScoredMultipleOptions(t[2])))
             {
                 lines.Add("No complete triplet exercised the learned policy on a multi-option decision.");
                 return lines;
@@ -551,9 +594,13 @@ namespace TacticalGame.Editor
                     if (hadDifficulty) PlayerPrefs.SetInt(DifficultyPref, prevDifficulty);
                     else PlayerPrefs.DeleteKey(DifficultyPref);
                     Application.runInBackground = prevBackground;
-                    Time.captureFramerate = prevCaptureFramerate;
-                    Time.captureDeltaTime = prevCaptureDt;
-                    Time.maximumDeltaTime = prevMaxDelta;
+                    if (!installed)
+                    {
+                        Time.captureFramerate = prevCaptureFramerate;
+                        Time.captureDeltaTime = prevCaptureDt;
+                        Time.fixedDeltaTime = prevFixedDt;
+                        Time.maximumDeltaTime = prevMaxDelta;
+                    }
                     Time.timeScale = prevScale;
                 }
                 EditorApplication.isPlaying = false;

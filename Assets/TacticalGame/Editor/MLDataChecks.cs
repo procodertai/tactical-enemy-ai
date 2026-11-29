@@ -366,6 +366,11 @@ namespace TacticalGame.Editor
 
         public static void RunComparisonSmokeBatch() { MLActionComparison.StartBatch(true); }
 
+        [MenuItem("Tactical Game/ML Data/Check installed Action mode")]
+        public static void RunInstalledActionSmoke() { MLActionComparison.Start(true, true); }
+
+        public static void RunInstalledActionSmokeBatch() { MLActionComparison.StartBatch(true, true); }
+
         public static void CheckActionParityBatch() { MLActionComparison.CheckFrozenParityBatch(); }
 
         [Serializable]

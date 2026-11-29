@@ -27,8 +27,8 @@ namespace TacticalGame
         public PlayerBot Bot { get { if (bot == null && GameSession.Instance != null && GameSession.Instance.player != null) GameSession.Instance.player.TryGetComponent(out bot); return bot; } }
         public IReadOnlyList<UtilityEnemyController> Guards => guards;
         MLPolicy policy;
-        int comparisonStartFrame, comparisonHorizon;
-        float comparisonDt;
+        int comparisonStartFrame, comparisonHorizonFrames;
+        float comparisonDt, comparisonHorizonSeconds;
         public int ComparisonFrames { get; private set; }
         public string ComparisonEnd { get; private set; }
         public string ComparisonEndReason { get; private set; }
@@ -67,24 +67,25 @@ namespace TacticalGame
                 return;
             }
             if (game.State != RoundState.Playing) return;
-            if (policy != null && policy.ComparisonSelector.HasValue) return;
+            if (comparisonHorizonSeconds > 0f) return;
             HandleKeys();
             UpdatePointer();
             float wanted = frozen ? 0f : slow ? .4f : BotRoundRunner.Active ? BotRoundRunner.Plan.TimeScale : MLTrialRunner.Active ? 1f : ForcedTimeScale;
             if (!Mathf.Approximately(Time.timeScale, wanted)) Time.timeScale = wanted;
         }
 
-        public MLPolicy BeginActionComparison(GameSession game, MLActionSelector selector, MLTreeModel model,
-            BotProfile profile, BotGoal goal, int seed, int horizonFrames, float stepDt)
+        public MLPolicy BeginBotEvaluation(GameSession game, MLActionSelector? selector, MLTreeModel model,
+            BotProfile profile, BotGoal goal, int seed, int horizonSeconds, float stepDt)
         {
             if (started || game != GameSession.Instance || game.State != RoundState.Briefing)
                 throw new System.InvalidOperationException("Action comparison requires a fresh mission briefing.");
             comparisonStartFrame = Time.frameCount;
-            comparisonHorizon = horizonFrames;
+            comparisonHorizonSeconds = horizonSeconds;
+            comparisonHorizonFrames = stepDt > 0f ? Mathf.RoundToInt(horizonSeconds / stepDt) : 0;
             comparisonDt = stepDt;
             game.Begin();
             StartDemo(game);
-            policy.ConfigureComparison(selector, model);
+            if (selector.HasValue) policy.ConfigureComparison(selector.Value, model);
             if (!game.player.TryGetComponent(out bot)) bot = game.player.gameObject.AddComponent<PlayerBot>();
             bot.Configure(profile, goal, seed);
             bot.enabled = true;
@@ -93,11 +94,12 @@ namespace TacticalGame
 
         void LateUpdate()
         {
-            if (comparisonHorizon <= 0 || ComparisonEnd != null || Time.frameCount == comparisonStartFrame) return;
+            if (comparisonHorizonSeconds <= 0f || ComparisonEnd != null || Time.frameCount == comparisonStartFrame) return;
             var game = GameSession.Instance;
             if (game == null) return;
             ComparisonFrames = Time.frameCount - comparisonStartFrame;
-            bool badStep = Mathf.Abs(Time.deltaTime - comparisonDt) > 0.00001f;
+            bool badStep = comparisonDt > 0f && (Mathf.Abs(Time.deltaTime - comparisonDt) > 0.00001f
+                || Mathf.Abs(Time.fixedDeltaTime - comparisonDt) > 0.00001f);
             if (badStep || (game.State != RoundState.Playing && game.State != RoundState.Won && game.State != RoundState.Lost))
             {
                 ComparisonEnd = "Interrupted";
@@ -109,7 +111,7 @@ namespace TacticalGame
                 ComparisonEnd = game.State == RoundState.Won ? "Won" : game.Remaining <= 0f ? "MissionTimeout" : "Lost";
                 ComparisonEndReason = game.Outcome;
             }
-            else if (ComparisonFrames >= comparisonHorizon)
+            else if (comparisonDt > 0f ? ComparisonFrames >= comparisonHorizonFrames : game.Elapsed >= comparisonHorizonSeconds)
             {
                 ComparisonEnd = "HorizonReached";
                 ComparisonEndReason = "Prespecified evaluation horizon reached";

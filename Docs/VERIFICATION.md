@@ -121,3 +121,27 @@ Not run (all Unity runtime): `MLPolicy` in play, `MLTreeModel.FromJson` with `Js
 - The strategy data includes 300 Easy, 16 Medium, and 15 Hard rounds. Of 339 explored selections that differed from the Utility AI choice, 271 selected Freestyle, 38 Contain, 28 BoundingAdvance and 2 SplitSearch. PinAndFlank and CoveredRetreat had zero departures. The comparisons for sparsely explored plays lack coverage.
 - The private Kaggle jobs completed TPOT and the bounded retuning of RandomForest, XGBoost and LightGBM. The best strategy forest by grouped CV had RMSE 36.86. Its export was rejected after a maximum held-out prediction mismatch of 0.509. The LightGBM strategy baseline passed parity, with an off-policy estimate close to Utility AI.
 - The existing Unity comparison measures both ML policies together against Utility AI. A Fire-first arm would answer whether learned actions improve over the simpler rule. The Unity run was deferred after this audit. Neither Parquet table logs distinct cover destinations and their outcomes. See `Artifacts/ml-v2-eval/fire-rule-audit.json` for the offline comparisons.
+
+### SquadTacticsDemo ML Action delivery pilot
+
+Unity 6000.6.0f1 batch checks passed for ML logic, Utility decision scenarios, strict frozen-model parity (505 rows, maximum error 2.384185791 × 10⁻⁷) and the installed Action mode. The installed smoke used ordinary gameplay timing and Utility Strategy, with 30 learned decisions, 58 scored options, 26 multiple-option selections, two choices different from Utility, and zero fallbacks. The smoke ended with a player loss.
+
+An initial controlled smoke and a diagnostic replay failed repeatability despite equal t0 snapshots and 1,200 frames per run. The first Utility run pair returned −28 and −255. The diagnostic isolated a clear-shot difference at matching transforms with different physics phases. The evaluator now uses a 60 Hz physics step alongside its 60 Hz frame step and restores the original physics step afterward. The final controlled smoke matched all three replays across six valid runs. Independent review checked all 1,201 recorded frames per replay pair for matching gameplay state.
+
+The primary pilot finished with 18/18 valid runs and all six complete triplets. It used only SquadTacticsDemo at Medium difficulty with a 40-second horizon, Utility Strategy and shared action timing. The reward is damage dealt − 0.5 × damage taken − 50 × guard deaths.
+
+| Seed | Bot skill and goal | Utility | Fire-first | ML Action | ML − Utility | End for all three |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| 29731001 | Pro / Objective | −200 | −200 | −300 | −100 | Player won |
+| 29731002 | Pro / Hunt | −300 | −300 | −300 | 0 | Horizon |
+| 29731003 | Amateur / Objective | −56.5 | −56.5 | −56.5 | 0 | Player won |
+| 29731004 | Amateur / Hunt | −300 | −300 | −273 | +27 | Horizon |
+| 29731005 | Casual / Objective | −4.5 | −4.5 | −4.5 | 0 | Player lost |
+| 29731006 | Casual / Hunt | −255 | −255 | −255 | 0 | Horizon |
+| **Mean** | | **−186** | **−186** | **−198.17** | **−12.17** | |
+
+Fire-first made the same choices as Utility in the observed pilot. Utility and Fire-first each averaged 39 damage dealt, 233.33 taken and 2.17 guard deaths. ML Action averaged 43.5 dealt, 250 taken and 2.33 guard deaths. ML Action scored 197 options and made 120 learned decisions, with 77 multiple-option decisions, 11 choices different from Utility and zero fallbacks. All six t0 snapshot groups matched, all horizon runs reached 2,400 frames, and unsupported-option counts were zero. Both comparisons of ML Action against the baselines had a mean paired difference of −12.17, with exploratory 95% bootstrap interval [−50, +13.5] from 10,000 resamples of the six triplets. The pilot found no clear improvement or worsening. Utility remains the default, and ML Action is experimental and selectable.
+
+The six fixed skill-by-goal cells and shared controlled timing limit this comparison to a diagnostic result. The horizon end is a valid encounter measurement. It does not measure full-mission win rates, real-player performance, or AI behavior on the default build maps.
+
+The primary run is locally recorded in `Artifacts/ml-action-comparison/pilot-20261129T155501Z-17ddbe3f/`, with editor log `Logs/action-comparison-pilot-20261129T155457Z.log`. The model and parity fixture live in the tracked Resources directory. Generated logs and raw evidence stay local. See the [delivery handoff](superpowers/plans/2026-11-30-ml-action-delivery-HANDOFF.md) for exact rerun instructions and smoke artifact paths.

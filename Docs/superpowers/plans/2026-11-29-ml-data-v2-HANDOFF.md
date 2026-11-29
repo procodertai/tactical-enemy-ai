@@ -1,5 +1,7 @@
 # HANDOFF: ML data v2 (read this first)
 
+For current ML Action delivery and fresh-checkout instructions, use the [active delivery handoff](2026-11-30-ml-action-delivery-HANDOFF.md). This document records the earlier data and training campaign.
+
 Written 2026-11-29 ~15:35 +07 by the orchestrating Claude session, for the coding agents that continue this work. Read it top to bottom before touching anything.
 
 ## 1. The big picture (why this exists)

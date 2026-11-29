@@ -70,17 +70,20 @@ Export a trained tree model with at most a scaler before it. The exporter also a
 
 It writes `action_model.json` / `strategy_model.json` plus `*_parity.json` (encoded rows and Python predictions) and a `switchMargin` (0.07 x std of the training target for strategy, 0 for actions). The JSON key `useInGame` (CLI `--use-in-game false`) keeps a model out of play, for example a strategy model that lost to the Utility AI on the held-out test. Then run the Unity menu **Tactical Game/ML Data/Check model parity**: C# encoding must equal Python's and predictions must match within 1e-4. `bash Tools/run-ml-parity.sh` runs the same C# model code outside Unity on synthetic models. ML mode replaces only the option scores; availability gates, forced rules, `SquadTactics.Assign` and `CoveredRetreat`'s interrupt stay the Utility AI's, and ties go to the Utility AI choice. A missing or unreadable file falls back to the Utility AI for that level and the HUD says which.
 
-## In-game ML mode and the comparison
+## Play and verify ML Action
 
-Press **I** in SquadTacticsDemo: UtilityAI, Explore, ML. In ML mode `MLPolicy` replaces only the option scores with the exported trees (`Resources/ML/action_model.json`, `strategy_model.json`). Availability, forced rules, `Assign` and ties (to the Utility AI choice) are unchanged. A missing or unreadable model falls back to the Utility AI for that level; a strategy model exported with `useInGame: false` (CLI `--use-in-game false`) is also not used. The HUD names which level is missing.
+Open this project in Unity 6000.6.0f1, load `Assets/TacticalGame/Scenes/SquadTacticsDemo.unity`, enter Play mode, and use **I** to select **ML Action**. Utility AI stays the default. ML Action scores legal guard actions with the tracked `Assets/TacticalGame/Resources/ML/action_model.json`, uses Utility Strategy, and honors hard rules. A chosen action can hold for three seconds, with an immediate interruption for a forced rule or an unavailable action. Utility breaks model ties when among the tied choices. The legacy **ML** mode and **Explore** remain available.
 
-In ML mode a guard commits to the chosen action for `MLExplore.HoldSeconds` (3 s) instead of re-deciding every 0.2 s tick (`MLPolicy.ShouldDecide`). A forced rule or an unavailable action still ends the hold early. Strategy exploration uses `MLExplore.StrategyRate` (0.3); action exploration keeps `Rate` (0.2).
+From a fresh `thien-ml` checkout, the model and matching `action_parity.json` are already in Resources. In Edit mode, use the **Tactical Game → ML Data** menu:
 
-Rewards are defined in `MLReward`: action reward = damage to the player - 0.5 x damage taken - 50 if the guard died; outcome reward = +100 when the bot lost, -100 when it won, 0 otherwise. Not run in Unity yet.
+- **Check model parity** checks installed model encoding and predictions.
+- **Check installed Action mode** plays one bot round using the ordinary ML Action mode and checks model activity.
+- **Run Action comparison smoke** exercises the three controlled policies and their same-seed replays.
+- **Run Action comparison** runs the six matched seed triplets. All three arms use Utility Strategy, Medium difficulty, a fixed 60 Hz simulation and physics step, the same decision cadence and hold, and a 40-second horizon. Fire-first uses Fire if legal and Utility as fallback. Reward is guard damage dealt minus half of damage taken minus 50 per guard death.
 
-**Run AI comparison** (menu `Tactical Game/ML Data`) plays the scripted intruder scenarios Exposed, Hide and Ambush, N = 10 runs each per mode, seeds `5000 + k` for both modes (the seed only sets the starting random state; runs diverge afterwards), 40 game seconds per run at time scale 4. Swing per run = damage dealt to the intruder - damage taken by the guards - deaths x guard max health. Output: `Artifacts/ml-eval/comparison.csv` (`scenario,mode,run,seed,dealt,taken,deaths,swing,complete`) and `comparison.txt`.
+The pilot found no clear reward improvement from ML Action. The paired estimate was −12.17 points versus either baseline, with a diagnostic 95% interval of [−50, +13.5]. ML Action stays experimental and selectable. The evidence applies to the controlled SquadTacticsDemo setup. Substation and Rail Depot in the default build use a different AI path.
 
-Reading `comparison.txt`: per scenario and overall, the mean swing of each mode and the 95% bootstrap CI (10,000 resamples, seed 20261128) of the mean of (ML - Utility AI), paired by run. "ML better" only when the CI's lower bound is above 0; "ML worse" when the upper bound is below 0; otherwise inconclusive, which with 10 runs is common. Report a loss or an inconclusive result as it is. Runs stopped by an interruption are in the CSV with `complete = 0` and are left out of the summary. Rows labeled `ML(missing action)` ran the Utility AI fallback and are not an ML result (the summary says so). `ML(missing strategy)` means ML actions with the Utility AI strategy. The `ALL` row pools the three scenarios. The seed only fixes the starting random state; the runs then diverge (4x frame timing, different decisions), so paired runs are weakly correlated and the CI is not much narrower than an unpaired one.
+For exact batch commands, frozen run order, hashes, and artifact locations, see the [delivery handoff](superpowers/plans/2026-11-30-ml-action-delivery-HANDOFF.md). Per-seed results and failed smoke history are in [verification](VERIFICATION.md).
 
 ## Action trials (ML data v2)
 
@@ -100,6 +103,6 @@ Add `-muteGameAudio` to the Unity batch command to mute the Squad Tactics demo d
 
 Known limits: which options are available is decided by the squad play, not by the sampled situation, so Flank, TakeCover, Support and Reload are rare (about 2 options per group on average in the first 12-group runs); a guard that sees the player is alerted directly at setup instead of waiting for awareness to build.
 
-## Not verified
+## Verification scope
 
-The logger's Check logging logic and Run logging smoke check passed in Unity batch mode on 29 November 2026 (the first smoke run failed and was fixed, see `Docs/VERIFICATION.md`), but no real collection has finished yet, and the converter has only been tested on hand-written files. Also not run in Unity: `MLPolicy`, `MLTreeModel.FromJson`, the Check model parity menu, the F8 scoreboard and the comparison; no real exported model has been used. What did run: the compile check and `pytest ML/tests/test_export.py` (32 passed, 2 skipped), including the C# parity harness through `Tools/run-ml-parity.sh` on synthetic models. See `Docs/VERIFICATION.md`.
+See [verification](VERIFICATION.md) for data collection, offline metrics, Unity parity, installed Action smoke, and the controlled comparison. The delivery checks cover the Unity Editor demo, while the pilot's six seed blocks provide diagnostic evidence for its tested bot profiles and horizon.
