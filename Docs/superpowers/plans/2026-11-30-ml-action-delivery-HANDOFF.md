@@ -2,7 +2,17 @@
 
 Opened 29 November 2026, about 22:34 ICT. Delivery deadline 30 November at 18:00 ICT. This is the active delivery plan. The [previous handoff](2026-11-29-ml-data-v2-HANDOFF.md) records the training campaign. See [verification](../../VERIFICATION.md) for evidence and the [ML guide](../../ML_AI.md) for existing operator instructions.
 
-## Delivery complete, 30 November 2026 at 06:02 ICT
+## Active follow-up, 30 November 2026 at 06:05 ICT
+
+The user approved a bounded follow-up after release `518f97cac79592cfd6db9dbab26e0ff8a40bea3f`. That completed release and its ZIP remain the fallback. Preserve the frozen XGBRanker, the original protocol, and the original pilot output. This follow-up has produced no new model or fresh-seed results.
+
+1. Spend at most one hour diagnosing the 11 ML-versus-Utility decisions in the existing pilot. The implementation worker may add opt-in synchronous decision and execution traces, writing any diagnostic replay to a separate output directory. The independent reviewer audits training versus live inputs and action semantics. Keep the frozen model and original comparison untouched.
+2. Trace the affected decisions first. Seed 29731001 had one changed ML choice, 100 additional damage taken and one additional guard death, for −100 versus Utility. Seed 29731004 had eight changed choices and 27 additional damage dealt, for +27. These patterns identify where to inspect. Their mechanisms and causal attribution remain open.
+3. The orchestrator will approve a single targeted change only if the diagnosis supports it. Otherwise, consider a frozen-model evaluation on 60 new balanced seeds. Finalize the manifest and analysis protocol before running the new seeds or accessing their results. No new seeds have run. Keep the 14:00 ICT decision freeze and 18:00 ICT deadline.
+
+The current model is still XGBRanker. Offline ordering accuracy was 80/113 (70.8%) on informative held-out action pairs. The completed in-game pilot estimate remains −12.17 versus both baselines, with diagnostic 95% interval [−50, +13.5]. Utility stays the default. The next operator should inspect the implementation worker's diagnostic traces and the independent audit before choosing a follow-up branch.
+
+## Original delivery complete, 30 November 2026 at 06:02 ICT
 
 The primary pilot finished on 29 November before an overnight agent usage limit paused delivery work. The user resumed delivery this morning. Utility remains the default and ML Action is experimental and selectable. Both baseline means were −186 and ML Action averaged −198.17. The matched difference was −12.17 against either baseline, with a diagnostic 95% interval [−50, +13.5]. All 18 runs and six seed triplets were valid. Fire-first made the same choices as Utility in the observed pilot. ML scored 197 options and produced 120 learned decisions, 77 multiple-option decisions, 11 choices different from Utility, and zero fallbacks. See the [per-seed results](../../VERIFICATION.md#squadtacticsdemo-ml-action-delivery-pilot). No further training or evaluation is planned for this delivery.
 
@@ -144,3 +154,4 @@ Append `-actionComparisonTrace` to the controlled smoke command to recreate its 
 - 29 November, evaluation-only physics step alignment passed the repeatability gate. Proceed with the tracked Resources files and validate the installed path before the primary run.
 - Utility stays the delivery default. Changing the default requires stronger evidence and a separate review. Report any favorable comparison with its baseline, interval, and tested scope. Label unresolved gains experimental and report any poorer or unstable outcome.
 - 30 November, final branch delivery uses Utility by default and offers experimental ML Action. The completed pilot provided no clear improvement over either baseline.
+- 30 November, 06:05 ICT, the user approved the bounded follow-up above. Keep the original release available and gate any change or new-seed evaluation on the diagnostic review.
