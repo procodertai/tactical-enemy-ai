@@ -35,6 +35,14 @@ namespace TacticalGame
         EnemyAction?[] legacyPreviousAction;
         bool legacyWasActive, legacyFailed;
 
+#if UNITY_EDITOR
+        // Optional synchronous observers used by the editor diagnostic replay. Option buffers are reused after each callback.
+        public Action<UtilityEnemyController, EnemyAction, float, string[], float[]> DiagnosticOption { get; set; }
+        public Func<UtilityEnemyController, UtilityEnemyController.DemoDecision, EnemyAction, bool> DiagnosticUseUtility { get; set; }
+        public Action<UtilityEnemyController, UtilityEnemyController.DemoDecision, MLActionCommit, EnemyAction, float, string>
+            DiagnosticDecision { get; set; }
+#endif
+
         public bool ActionMissing => !SupportsActionModel(actionModel);
 
         public static bool SupportsActionModel(MLTreeModel model)
@@ -171,6 +179,10 @@ namespace TacticalGame
             ActiveFrames++;
             if (d.Forced)
             {
+#if UNITY_EDITOR
+                if (commit.Action.HasValue || commit.PreviousAction != d.UtilityChoice)
+                    DiagnosticDecision?.Invoke(guard, d, commit, d.UtilityChoice, MLTrialRunner.GameplayTime, "Forced");
+#endif
                 commit.Action = null;
                 commit.PreviousAction = d.UtilityChoice;
                 ForcedFrames++;
@@ -196,6 +208,9 @@ namespace TacticalGame
                         Fallbacks++;
                         if (FirstFallbackReason == null) FirstFallbackReason = error;
                         Warn(error);
+#if UNITY_EDITOR
+                        DiagnosticDecision?.Invoke(guard, d, commit, d.UtilityChoice, now, "Fallback");
+#endif
                         commit.Action = null;
                         commit.PreviousAction = d.UtilityChoice;
                         return d.UtilityChoice;
@@ -204,7 +219,21 @@ namespace TacticalGame
                     break;
             }
 
+#if UNITY_EDITOR
+            if (ComparisonSelector == MLActionSelector.Learned && DiagnosticUseUtility != null && DiagnosticUseUtility(guard, d, choice))
+            {
+                if (!IsAvailable(d.UtilityChoice, d)) throw new InvalidOperationException("Diagnostic Utility choice is unavailable.");
+                choice = d.UtilityChoice;
+            }
+#endif
             if (choice != d.UtilityChoice) DifferentFromUtility++;
+#if UNITY_EDITOR
+            if (DiagnosticDecision != null)
+            {
+                string reason = !commit.Action.HasValue ? "Uncommitted" : now >= commit.Until ? "Expired" : "Unavailable";
+                DiagnosticDecision(guard, d, commit, choice, now, reason);
+            }
+#endif
             commit.Action = commit.PreviousAction = choice;
             commit.Until = now + MLExplore.HoldSeconds;
             return choice;
@@ -213,10 +242,13 @@ namespace TacticalGame
         public static bool KeepCommit(UtilityEnemyController.DemoDecision d, MLActionCommit commit, float now)
         {
             if (!commit.Action.HasValue) return false;
-            var action = commit.Action.Value;
-            bool available = action == EnemyAction.Hold || (action == d.MoveAction && d.AvailMove)
+            return MLExplore.KeepOverride(d.Forced, now, commit.Until, IsAvailable(commit.Action.Value, d));
+        }
+
+        static bool IsAvailable(EnemyAction action, UtilityEnemyController.DemoDecision d)
+        {
+            return action == EnemyAction.Hold || (action == d.MoveAction && d.AvailMove)
                 || (action == EnemyAction.Fire && d.AvailFire) || (action == EnemyAction.Reload && d.AvailReload);
-            return MLExplore.KeepOverride(d.Forced, now, commit.Until, available);
         }
 
         public static EnemyAction FireFirst(UtilityEnemyController.DemoDecision d)
@@ -251,6 +283,9 @@ namespace TacticalGame
                 float prediction = actionModel.Predict(actionX);
                 if (float.IsNaN(prediction) || float.IsInfinity(prediction)) return "action model returned a non-finite score";
                 if (!legacy) ScoredOptions++;
+#if UNITY_EDITOR
+                if (!legacy) DiagnosticOption?.Invoke(guard, opts[i], prediction, actionCells, actionX);
+#endif
                 if (prediction > best || (prediction == best && opts[i] == d.UtilityChoice))
                 {
                     best = prediction;

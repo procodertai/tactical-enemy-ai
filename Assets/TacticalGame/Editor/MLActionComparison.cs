@@ -48,6 +48,7 @@ namespace TacticalGame.Editor
             public Scenario Scenario;
             public MLActionSelector Selector;
             public int Triplet;
+            public bool Substitute;
         }
 
         sealed class Row
@@ -73,7 +74,9 @@ namespace TacticalGame.Editor
         static StreamWriter trace;
         static float traceStartTime;
         static int traceFrame;
-        static bool running, smoke, installed, traceEnabled, sawPlay, applied;
+        static bool running, smoke, installed, diagnostic, singleDecision, traceEnabled, sawPlay, applied;
+        static MLActionDiagnostics diagnostics;
+        static string branchControlPrefix;
         static string output;
         static int index;
         static double started;
@@ -85,9 +88,9 @@ namespace TacticalGame.Editor
         static float prevCaptureDt, prevFixedDt, prevMaxDelta, prevScale;
         static MLAiMode prevMode;
 
-        public static void StartBatch(bool smokeRun, bool installedMode = false)
+        public static void StartBatch(bool smokeRun, bool installedMode = false, bool diagnosticReplay = false, bool branchReplay = false)
         {
-            try { Start(smokeRun, installedMode); }
+            try { Start(smokeRun, installedMode, diagnosticReplay, branchReplay); }
             catch (Exception e) { Debug.LogError("FAIL Action comparison: " + e); EditorApplication.Exit(1); }
         }
 
@@ -111,7 +114,7 @@ namespace TacticalGame.Editor
             return model;
         }
 
-        public static void Start(bool smokeRun, bool installedMode = false)
+        public static void Start(bool smokeRun, bool installedMode = false, bool diagnosticReplay = false, bool branchReplay = false)
         {
             if (running || EditorApplication.isPlayingOrWillChangePlaymode || BotRoundRunner.Active || MLTrialRunner.Active)
                 throw new InvalidOperationException("Stop Play mode and any existing check before starting Action comparison.");
@@ -119,10 +122,13 @@ namespace TacticalGame.Editor
             candidate = LoadCandidate(out int parityRows, out double parityError);
             smoke = smokeRun;
             installed = installedMode;
-            plan = installed ? BuildInstalledPlan() : BuildPlan(smoke);
+            diagnostic = diagnosticReplay;
+            singleDecision = branchReplay;
+            branchControlPrefix = null;
+            plan = singleDecision ? BuildBranchPlan() : installed ? BuildInstalledPlan() : BuildPlan(smoke);
             traceEnabled = smoke && !installed && Environment.GetCommandLineArgs().Contains("-actionComparisonTrace");
             string id = DateTime.UtcNow.ToString("yyyyMMddTHHmmss'Z'", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-            output = Path.Combine(ArtifactRoot, (installed ? "installed-" : smoke ? "smoke-" : "pilot-") + id);
+            output = Path.Combine(ArtifactRoot, (singleDecision ? "single-decision-" : diagnostic ? "decision-diagnostic-" : installed ? "installed-" : smoke ? "smoke-" : "pilot-") + id);
             Directory.CreateDirectory(output);
             WriteManifest(parityRows, parityError);
             File.WriteAllText(Path.Combine(output, "rounds.csv"), CsvHeader + "\n");
@@ -167,7 +173,18 @@ namespace TacticalGame.Editor
             return new List<Run> { new Run { Scenario = scenario, Selector = MLActionSelector.Learned } };
         }
 
-        static int WallSeconds => installed ? InstalledWallSeconds : smoke ? SmokeWallSeconds : MainWallSeconds;
+        static List<Run> BuildBranchPlan()
+        {
+            var scenario = new Scenario { Seed = FirstEvaluationSeed, Skill = BotSkill.Pro, Goal = BotGoal.Objective };
+            return new List<Run>
+            {
+                new Run { Scenario = scenario, Selector = MLActionSelector.Learned, Triplet = 0 },
+                new Run { Scenario = scenario, Selector = MLActionSelector.Learned, Triplet = 1 },
+                new Run { Scenario = scenario, Selector = MLActionSelector.Learned, Triplet = 2, Substitute = true },
+            };
+        }
+
+        static int WallSeconds => installed ? InstalledWallSeconds : smoke || singleDecision ? SmokeWallSeconds : MainWallSeconds;
 
         static void ApplyEnvironment()
         {
@@ -215,6 +232,7 @@ namespace TacticalGame.Editor
 
                 Capture();
                 TraceFrame();
+                diagnostics?.Capture(director.ComparisonFrames, taken, deaths);
                 if (policy.Fallbacks > 0)
                 {
                     Record("InvalidPolicy", policy.FirstFallbackReason);
@@ -222,6 +240,12 @@ namespace TacticalGame.Editor
                 }
                 if (director.ComparisonEnd == null) return;
                 string end = director.ComparisonEnd;
+                if (singleDecision && IsMeasurementEnd(end))
+                {
+                    live.End = end;
+                    live.Reason = director.ComparisonEndReason;
+                    VerifyBranchRun();
+                }
                 if (IsMeasurementEnd(end) && (smoke && live.Active == 0
                     || live.Run.Selector == MLActionSelector.Learned && live.Learned != live.Decisions))
                     Record("InvalidPolicy", "Requested policy did not run for the measured round");
@@ -287,6 +311,12 @@ namespace TacticalGame.Editor
             if (Snapshots.TryGetValue(run.Scenario.Seed, out string prior) && prior != live.StartSnapshot)
                 throw new InvalidOperationException("Initial state differs across policies for seed " + run.Scenario.Seed);
             Snapshots[run.Scenario.Seed] = live.StartSnapshot;
+            if (diagnostic)
+            {
+                diagnostics = new MLActionDiagnostics(output, index, game, director, policy, guardHealth, weapons);
+                if (singleDecision) diagnostics.EnableBranch(run.Substitute, branchControlPrefix);
+                diagnostics.Capture(0, taken, deaths);
+            }
             if (traceEnabled)
             {
                 trace = File.CreateText(Path.Combine(output, "trace-" + index + ".csv"));
@@ -295,6 +325,14 @@ namespace TacticalGame.Editor
                 traceFrame = -1;
                 TraceFrame();
             }
+        }
+
+        static void VerifyBranchRun()
+        {
+            diagnostics.VerifyBranchEnd();
+            if (branchControlPrefix == null) branchControlPrefix = diagnostics.BranchPrefix;
+            if (index == 1 && ReplaySignature(live) != ReplaySignature(Rows[0]))
+                throw new InvalidOperationException("A/A control results differ.");
         }
 
         static readonly System.Reflection.FieldInfo ThinkAt = typeof(SquadTactician).GetField("thinkAt",
@@ -368,6 +406,8 @@ namespace TacticalGame.Editor
 
         static void Unhook()
         {
+            diagnostics?.Dispose();
+            diagnostics = null;
             if (trace != null)
             {
                 trace.Dispose();
@@ -441,6 +481,7 @@ namespace TacticalGame.Editor
         static string SourceFingerprint()
         {
             var paths = Directory.EnumerateFiles("Assets/TacticalGame/Scripts", "*.cs", SearchOption.AllDirectories)
+                .Concat(diagnostic ? new[] { "Assets/TacticalGame/Editor/MLActionDiagnostics.cs" } : Array.Empty<string>())
                 .Concat(new[] { "Assets/TacticalGame/Editor/MLActionComparison.cs", "Assets/TacticalGame/Editor/MLDataChecks.cs",
                     "ProjectSettings/ProjectSettings.asset", "ProjectSettings/TimeManager.asset", "Packages/manifest.json" });
             var index = paths.OrderBy(p => p, StringComparer.Ordinal).Select(p => p + " " + Hash(File.ReadAllBytes(p)));
@@ -452,7 +493,7 @@ namespace TacticalGame.Editor
             var lines = new List<string>
             {
                 "experiment=action-selector-pilot-v1",
-                "mode=" + (installed ? "installed-mode-smoke" : smoke ? "repeatability-smoke" : "pilot"),
+                "mode=" + (singleDecision ? "post-pilot-single-decision" : diagnostic ? "post-pilot-decision-diagnostic" : installed ? "installed-mode-smoke" : smoke ? "repeatability-smoke" : "pilot"),
                 "unity=" + Application.unityVersion,
                 "scene=" + ScenePath,
                 "scene_sha256=" + Hash(File.ReadAllBytes(ScenePath)),
@@ -471,6 +512,7 @@ namespace TacticalGame.Editor
                 "horizon_s=" + (smoke ? SmokeSeconds : MainSeconds),
                 "wall_cap_s=" + WallSeconds,
                 "trace=" + traceEnabled,
+                "decision_diagnostics=" + diagnostic,
                 "strategy=Utility",
                 "fire_first=legal Fire else Utility",
                 "hold_s=" + Format(MLExplore.HoldSeconds),
@@ -481,6 +523,8 @@ namespace TacticalGame.Editor
                 "triplet,seed,bot_skill,bot_goal,requested_policy",
             };
             lines.AddRange(plan.Select(r => Values(r.Triplet, r.Scenario.Seed, r.Scenario.Skill, r.Scenario.Goal, Label(r.Selector))));
+            if (singleDecision)
+                lines.Add("single_decision=control A/A then replace ML Hold with legal Utility Investigate at seed=29731001,decision=4,frame=181,guard=03");
             File.WriteAllLines(Path.Combine(output, "manifest.txt"), lines);
         }
 
@@ -550,6 +594,14 @@ namespace TacticalGame.Editor
             if (smoke)
             {
                 lines.Add(failure == null ? "Same-seed replay matched for all three policies." : "Same-seed replay check did not pass.");
+                return lines;
+            }
+
+            if (diagnostic)
+            {
+                lines.Add(singleDecision
+                    ? "One-decision diagnostic on previously evaluated seed 29731001."
+                    : "Diagnostic replay of the six previously evaluated seeds.");
                 return lines;
             }
 
