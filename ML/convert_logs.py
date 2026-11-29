@@ -33,7 +33,7 @@ ROLES = "None Pinner Flanker Mover Overwatch Retreater Coverer Searcher Shelter 
 SIGNALS = "Idle Covering Moving CoverMe Reloading Arrived Blocked".split()
 DIFFICULTY = ["Easy", "Medium", "Hard"]
 ENUMS = {
-    "player_control": ["bot", "manual", "scripted"], "ai_mode": ["UtilityAI", "Explore", "ML"],
+    "player_control": ["bot", "manual", "scripted"], "ai_mode": ["UtilityAI", "Explore", "ML", "MLAction"],
     "bot_skill": ["Pro", "Amateur", "Casual"], "bot_goal": ["Objective", "Hunt"], "difficulty": DIFFICULTY,
     "current_play": PLAYS, "prev_play": PLAYS, "chosen_play": PLAYS, "role": ROLES,
     "move_action": ACTIONS, "prev_action": ACTIONS, "utility_choice": None, "chosen_action": ACTIONS,

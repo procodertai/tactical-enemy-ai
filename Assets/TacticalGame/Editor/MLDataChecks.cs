@@ -97,9 +97,8 @@ namespace TacticalGame.Editor
             Require(MLReward.Outcome("Lost") == 100, "reward outcome lost");
             Require(MLReward.Outcome("Won") == -100, "reward outcome won");
             Require(MLReward.Outcome("Timeout") == 0, "reward outcome timeout");
-            Require(!MLPolicy.ShouldDecide(1f, 3f, true), "hold keeps action");
-            Require(MLPolicy.ShouldDecide(3f, 3f, true), "hold expires");
-            Require(MLPolicy.ShouldDecide(1f, 3f, false), "no override decides");
+            Require(MLReward.Squad(80f, 100f, 2) == -70f, "squad action reward sums guard death penalties");
+            MLActionComparison.CheckLogic();
         }
 
         static void CheckExplore()
@@ -357,210 +356,17 @@ namespace TacticalGame.Editor
 
 
         // COMPARE-BEGIN
-        const string CompareDir = "Artifacts/ml-eval", CompareCsv = CompareDir + "/comparison.csv", CompareTxt = CompareDir + "/comparison.txt";
-        const int CompareRuns = 10, CompareSeconds = 40, CompareResamples = 10000, CompareCiSeed = 20261128;
-        static readonly IntruderScenario[] CompareScenarios = { IntruderScenario.Exposed, IntruderScenario.Hide, IntruderScenario.Ambush };
-        sealed class CompareRow { public string Scenario, Mode; public int Run, Seed, Deaths; public float Dealt, Taken, Swing; public bool Complete; }
-        enum ComparePhase { Restarting, Starting, Running }
-        static bool compareRunning, comparePrevEnabled, compareSeen, compareAllowMissing;
-        static EnterPlayModeOptions comparePrevOptions;
-        static double compareStarted;
-        static int compareIndex;
-        static float comparePrevDelta;
-        static bool comparePrevLogging;
-        static MLAiMode comparePrevMode;
-        static ComparePhase comparePhase;
-        static GameSession compareOldGame;
-        static float compareStartElapsed;
-        static List<CompareRow> compareRows;
-        static CompareRow compareLive; // snapshot of the run in progress, saved with complete = 0 if Play mode is stopped
-        static List<KeyValuePair<IntruderScenario, KeyValuePair<MLAiMode, int>>> comparePlan;
+        [MenuItem("Tactical Game/ML Data/Run Action comparison")]
+        public static void RunComparison() { MLActionComparison.Start(false); }
 
-        [MenuItem("Tactical Game/ML Data/Run AI comparison")]
-        public static void RunComparison() { StartComparison(false); }
+        [MenuItem("Tactical Game/ML Data/Run Action comparison smoke")]
+        public static void RunComparisonSmoke() { MLActionComparison.Start(true); }
 
-        [MenuItem("Tactical Game/ML Data/Run AI comparison (smoke, allow missing model)")]
-        public static void RunComparisonSmoke() { StartComparison(true); }
+        public static void RunComparisonBatch() { MLActionComparison.StartBatch(false); }
 
-        // Batch: -executeMethod TacticalGame.Editor.MLDataChecks.RunComparisonBatch [-allowMissingModel]
-        public static void RunComparisonBatch() { StartComparison(Environment.GetCommandLineArgs().Contains("-allowMissingModel")); }
+        public static void RunComparisonSmokeBatch() { MLActionComparison.StartBatch(true); }
 
-        static void StartComparison(bool allowMissing)
-        {
-            if (compareRunning || EditorApplication.isPlayingOrWillChangePlaymode)
-                throw new InvalidOperationException("Stop Play mode before running the AI comparison.");
-            if (BotRoundRunner.Active) throw new InvalidOperationException("BotRoundRunner is active (another check is running).");
-            if (!allowMissing && Resources.Load<TextAsset>("ML/action_model") == null)
-                throw new InvalidOperationException("Resources/ML/action_model.json is missing, so ML mode would only replay the Utility AI. Export a model first (Docs/ML_AI.md) or use the smoke menu item (rows are labeled ML(missing action)).");
-            if (!Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
-            Directory.CreateDirectory(CompareDir);
-            EditorSceneManager.OpenScene(ScenePath);
-            comparePrevEnabled = EditorSettings.enterPlayModeOptionsEnabled;
-            comparePrevOptions = EditorSettings.enterPlayModeOptions;
-            EditorSettings.enterPlayModeOptionsEnabled = true;
-            EditorSettings.enterPlayModeOptions = EnterPlayModeOptions.DisableDomainReload;
-            comparePlan = new List<KeyValuePair<IntruderScenario, KeyValuePair<MLAiMode, int>>>();
-            foreach (var sc in CompareScenarios)
-                foreach (var m in new[] { MLAiMode.UtilityAI, MLAiMode.ML })
-                    for (int k = 0; k < CompareRuns; k++)
-                        comparePlan.Add(new KeyValuePair<IntruderScenario, KeyValuePair<MLAiMode, int>>(sc, new KeyValuePair<MLAiMode, int>(m, k)));
-            compareRows = new List<CompareRow>();
-            compareIndex = 0; compareSeen = false; compareLive = null; compareAllowMissing = allowMissing;
-            compareStarted = EditorApplication.timeSinceStartup;
-            comparePhase = ComparePhase.Starting; compareOldGame = null;
-            comparePrevMode = MLDataLogger.Mode; comparePrevLogging = MLDataLogger.Enabled; comparePrevDelta = Time.maximumDeltaTime;
-            MLScoreboard.Results.Clear();
-            MLScoreboard.ForceShow = true;
-            compareRunning = true;
-            EditorApplication.update += CompareTick;
-            EditorApplication.isPlaying = true;
-        }
-
-        static string CompareLabel(MLAiMode m, SquadDemoDirector d)
-        {
-            if (m != MLAiMode.ML) return m.ToString();
-            var p = d != null ? d.GetComponent<MLPolicy>() : null;
-            return p == null || p.ActionMissing ? "ML(missing action)" : p.StrategyMissing ? "ML(missing strategy)" : "ML";
-        }
-
-        static void CompareTick()
-        {
-            string failure = null; bool done = false;
-            try
-            {
-                if (EditorApplication.timeSinceStartup - compareStarted > 90 * 60) throw new TimeoutException("AI comparison exceeded its wall time limit.");
-                // Interrupted (Play mode stopped): keep what was recorded; the unfinished run is saved with complete = 0.
-                if (!EditorApplication.isPlaying) { if (compareSeen) throw new Exception("Play mode ended before the comparison finished."); return; }
-                var game = GameSession.Instance;
-                if (game == null || game == compareOldGame) return;
-                var dir = UnityEngine.Object.FindFirstObjectByType<SquadDemoDirector>();
-                var plan = comparePlan[compareIndex];
-                if (comparePhase == ComparePhase.Restarting) { comparePhase = ComparePhase.Starting; }
-                compareSeen = true;
-                int seed = 5000 + plan.Value.Value;
-                if (comparePhase == ComparePhase.Starting)
-                {
-                    if (game.State == RoundState.Briefing) { game.Begin(); return; }
-                    if (dir == null || dir.Intruder == null || game.State != RoundState.Playing || dir.Guards.Count == 0) return;
-                    MLDataLogger.Enabled = false;
-                    MLDataLogger.Mode = plan.Value.Key;
-                    UnityEngine.Random.InitState(seed);
-                    Time.maximumDeltaTime = 0.1f;
-                    SquadDemoDirector.ForcedTimeScale = 4f;
-                    dir.Run(plan.Key);
-                    compareStartElapsed = game.Elapsed;
-                    comparePhase = ComparePhase.Running;
-                    return;
-                }
-                var sb = dir != null ? dir.GetComponent<MLScoreboard>() : null;
-                bool over = game.State != RoundState.Playing;
-                if (sb == null) throw new Exception("Scoreboard component missing from the director.");
-                compareLive = MakeRow(plan, seed, sb, dir, false);
-                if (over || game.Elapsed - compareStartElapsed >= CompareSeconds)
-                {
-                    RecordCompare(plan, seed, sb, dir, !over);
-                    compareIndex++;
-                    if (compareIndex >= comparePlan.Count) { done = true; return; }
-                    comparePhase = ComparePhase.Restarting; compareOldGame = game;
-                    game.Restart();
-                }
-            }
-            catch (Exception e) { failure = e.ToString(); done = true; }
-            if (done) FinishComparison(failure);
-        }
-
-        static void RecordCompare(KeyValuePair<IntruderScenario, KeyValuePair<MLAiMode, int>> plan, int seed, MLScoreboard sb, SquadDemoDirector dir, bool complete)
-        {
-            var row = MakeRow(plan, seed, sb, dir, complete);
-            compareRows.Add(row); compareLive = null;
-            if (complete) MLScoreboard.Results.Add(new KeyValuePair<string, float>(row.Mode, row.Swing));
-            WriteCompareOutputs();
-        }
-
-        static CompareRow MakeRow(KeyValuePair<IntruderScenario, KeyValuePair<MLAiMode, int>> plan, int seed, MLScoreboard sb, SquadDemoDirector dir, bool complete)
-        {
-            return new CompareRow { Scenario = plan.Key.ToString(), Mode = CompareLabel(plan.Value.Key, dir), Run = plan.Value.Value, Seed = seed, Dealt = sb.Dealt, Taken = sb.Taken, Deaths = sb.Deaths, Swing = sb.Swing, Complete = complete };
-        }
-
-        static string Inv(double v) { return v.ToString("0.###", CultureInfo.InvariantCulture); }
-
-        static void WriteCompareOutputs()
-        {
-            File.WriteAllLines(CompareCsv, CompareCsvLines());
-            File.WriteAllLines(CompareTxt, CompareSummary(compareRows));
-        }
-
-        static List<string> CompareCsvLines()
-        {
-            var csv = new List<string> { "scenario,mode,run,seed,dealt,taken,deaths,swing,complete" };
-            foreach (var r in compareRows)
-                csv.Add(string.Join(",", r.Scenario, r.Mode, r.Run, r.Seed, Inv(r.Dealt), Inv(r.Taken), r.Deaths, Inv(r.Swing), r.Complete ? 1 : 0));
-            return csv;
-        }
-
-        // Only complete runs count; a run k is paired across modes only when both modes completed it.
-        static List<string> CompareSummary(List<CompareRow> rows)
-        {
-            var ok = rows.Where(r => r.Complete).ToList();
-            var lines = new List<string> { "AI comparison: swing = dealt - taken - deaths x guard max health; paired by seed 5000+k; complete runs only (" + ok.Count + " of " + rows.Count + " rows)" };
-            string mlLabel = ok.Select(r => r.Mode).FirstOrDefault(m => m.StartsWith("ML")) ?? "ML";
-            if (mlLabel == "ML(missing action)") lines.Add("NOT A REAL ML RESULT: the action model was missing, so the ML rows ran the Utility AI fallback.");
-            else if (mlLabel == "ML(missing strategy)") lines.Add("Strategy model missing: the ML rows use the Utility AI strategy with ML actions.");
-            var allU = new List<double>(); var allM = new List<double>();
-            foreach (var sc in CompareScenarios.Select(x => x.ToString()).Concat(new[] { "ALL" }))
-            {
-                var pairs = new List<double[]>();
-                foreach (var u in ok.Where(r => r.Mode == "UtilityAI" && (sc == "ALL" || r.Scenario == sc)))
-                {
-                    var m = ok.FirstOrDefault(r => r.Mode == mlLabel && r.Scenario == u.Scenario && r.Run == u.Run);
-                    if (m != null) pairs.Add(new double[] { m.Swing, u.Swing });
-                }
-                if (pairs.Count == 0) { lines.Add(sc + ": no complete pairs"); continue; }
-                var ml = pairs.Select(p => p[0]).ToArray(); var ut = pairs.Select(p => p[1]).ToArray();
-                double lo = 0, hi = 0, diff = MLStats.Mean(ml) - MLStats.Mean(ut);
-                string verdict = "inconclusive (n=" + pairs.Count + ")";
-                if (pairs.Count >= 2)
-                {
-                    MLStats.BootstrapDiffCI(ml, ut, CompareResamples, CompareCiSeed, out lo, out hi);
-                    verdict = lo > 0 ? "ML better" : hi < 0 ? "ML worse" : "inconclusive";
-                }
-                lines.Add(sc + ": UtilityAI " + Inv(MLStats.Mean(ut)) + "  " + mlLabel + " " + Inv(MLStats.Mean(ml)) + "  diff " + Inv(diff)
-                    + "  95% CI [" + Inv(lo) + ", " + Inv(hi) + "]  n=" + pairs.Count + "  -> " + verdict);
-            }
-            return lines;
-        }
-
-        static void FinishComparison(string failure)
-        {
-            EditorApplication.update -= CompareTick;
-            compareRunning = false;
-            try
-            {
-                if (compareLive != null && compareRows != null) { compareRows.Add(compareLive); compareLive = null; } // interrupted mid-run: partial numbers, complete = 0
-                var lines = compareRows == null ? new List<string>() : CompareSummary(compareRows);
-                lines.Add(failure == null ? "DONE" : "INTERRUPTED: " + failure);
-                Directory.CreateDirectory(CompareDir);
-                File.WriteAllLines(CompareTxt, lines);
-                if (compareRows != null) File.WriteAllLines(CompareCsv, CompareCsvLines());
-                Debug.Log(string.Join("\n", lines));
-                if (failure != null) Debug.LogError("FAIL: " + failure);
-            }
-            catch (Exception e) { failure = e.ToString(); Debug.LogException(e); }
-            finally
-            {
-                SquadDemoDirector.ForcedTimeScale = 1f;
-                MLScoreboard.ForceShow = false;
-                Time.maximumDeltaTime = comparePrevDelta;
-                Time.timeScale = 1f;
-                MLDataLogger.Mode = comparePrevMode;
-                MLDataLogger.Enabled = comparePrevLogging;
-                EditorApplication.isPlaying = false;
-                EditorSettings.enterPlayModeOptionsEnabled = comparePrevEnabled;
-                EditorSettings.enterPlayModeOptions = comparePrevOptions;
-                if (Application.isBatchMode) EditorApplication.delayCall += () => EditorApplication.Exit(failure == null ? 0 : 1);
-            }
-        }
-        // COMPARE-END
+        public static void CheckActionParityBatch() { MLActionComparison.CheckFrozenParityBatch(); }
 
         [Serializable]
         class ParityFile { public string[] columns, rows, encodedText; public int rowCount; public float[] prediction; }
@@ -576,27 +382,38 @@ namespace TacticalGame.Editor
                 try
                 {
                     var model = MLTreeModel.FromJson(m.text);
-                    var par = JsonUtility.FromJson<ParityFile>(p.text);
-                    int c = par.columns.Length, f = model.FeatureCount;
-                    var enc = new MLFeatureEncoder(model, par.columns);
-                    var x = new float[f]; double max = 0;
-                    for (int r = 0; r < par.rowCount; r++)
-                    {
-                        string err;
-                        var cells = new string[c]; Array.Copy(par.rows, r * c, cells, 0, c);
-                        if (!enc.TryEncode(cells, x, out err)) throw new Exception("row " + r + ": " + err);
-                        for (int j = 0; j < f; j++)
-                        {
-                            float want = par.encodedText[r * f + j] == "NaN" ? float.NaN : float.Parse(par.encodedText[r * f + j], CultureInfo.InvariantCulture);
-                            if (!(x[j] == want || (float.IsNaN(x[j]) && float.IsNaN(want)))) throw new Exception("encoder row " + r + " " + model.Data.featureName[j]);
-                        }
-                        max = Math.Max(max, Math.Abs(model.Predict(x) - par.prediction[r]));
-                    }
-                    Require(max <= 1e-4, "max_err " + max);
-                    Debug.Log("PASS " + kind + "-parity n=" + par.rowCount + " max_err=" + max.ToString("g4", CultureInfo.InvariantCulture));
+                    double max = VerifyParity(model, p.text, out int n);
+                    Debug.Log("PASS " + kind + "-parity n=" + n + " max_err=" + max.ToString("g4", CultureInfo.InvariantCulture));
                 }
                 catch (Exception e) { Debug.LogError("FAIL " + kind + "-parity: " + e.Message); }
             }
+        }
+
+        internal static double VerifyParity(MLTreeModel model, string parityJson, out int n)
+        {
+            var par = JsonUtility.FromJson<ParityFile>(parityJson);
+            int c = par.columns.Length, f = model.FeatureCount;
+            n = par.rowCount;
+            Require(n > 0 && par.rows.Length == n * c && par.encodedText.Length == n * f && par.prediction.Length == n,
+                "invalid parity fixture dimensions");
+            var enc = new MLFeatureEncoder(model, par.columns);
+            var x = new float[f];
+            var cells = new string[c];
+            double max = 0;
+            for (int r = 0; r < n; r++)
+            {
+                Array.Copy(par.rows, r * c, cells, 0, c);
+                if (!enc.TryEncode(cells, x, out string error)) throw new Exception("row " + r + ": " + error);
+                for (int j = 0; j < f; j++)
+                {
+                    float want = par.encodedText[r * f + j] == "NaN" ? float.NaN : float.Parse(par.encodedText[r * f + j], CultureInfo.InvariantCulture);
+                    if (!(x[j] == want || (float.IsNaN(x[j]) && float.IsNaN(want))))
+                        throw new Exception("encoder row " + r + " " + model.Data.featureName[j]);
+                }
+                max = Math.Max(max, Math.Abs(model.Predict(x) - par.prediction[r]));
+            }
+            Require(max <= 1e-4, "max_err " + max);
+            return max;
         }
 
         // ---- Unattended bot data collection (same as Shift+K, but bounded and batch-friendly) ----

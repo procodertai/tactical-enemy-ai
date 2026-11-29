@@ -6,7 +6,12 @@ namespace TacticalGame
 
         public static float Action(float dmgToPlayer, float dmgTaken, bool died)
         {
-            return dmgToPlayer - TakenWeight * dmgTaken - (died ? DeathPenalty : 0f);
+            return Squad(dmgToPlayer, dmgTaken, died ? 1 : 0);
+        }
+
+        public static float Squad(float dmgToPlayer, float dmgTaken, int deaths)
+        {
+            return dmgToPlayer - TakenWeight * dmgTaken - DeathPenalty * deaths;
         }
 
         public static float Outcome(string botOutcome)

@@ -88,3 +88,36 @@ Not run (all Unity runtime): `MLPolicy` in play, `MLTreeModel.FromJson` with `Js
 - A subsequent 1/60 s smoke run with seed 2 wrote 18 rows across 12 groups, of which 9 were valid. Two of the five damaged-subject groups were forced, compared with zero of the seven full-health groups. Across all 12 groups, availability was Hold 12, Investigate 3, Fire 2, Reload 1, TakeCover 1, FallBack 1, Flank 0 and Support 0.
 - The earlier step-resolution check at 0.02 s versus 0.01 s failed with 6/9 agreement (66.7%, threshold 80%). After the timer fix, the 1/60 s versus 1/120 s comparison passed with 14/16 agreement (87.5%, threshold 80%). Both phases completed all ten groups. The Unity logging logic checks also passed (`Logs/task8-logic.log`).
 - The full tier and time-scale suites remain unverified.
+
+### ML data v2 pilot
+
+- At 1/60 s, seed 11 wrote 531 rows across 317 groups in 1,188 s (3.75 s per group). Of those groups, 316 matched at t0, 30 were valid forced groups, and 201 were valid groups with at least two options. The invalid group differed on `contact_age_s` and is filtered out before training.
+- Availability across all 317 groups was Hold 317, Investigate 108, Fire 61, Reload 28, TakeCover 8, FallBack 19, Flank 25 and Support 0. Group-centred action prep retains 414 pilot rows across 201 groups, covering Hold, Investigate, Fire, Flank and Reload.
+- Pilot power passed. Hold–Investigate appeared in 106 groups with a paired-difference SD of 31.81 reward points. At the measured pace, a 5-point difference needs about 952 collected groups (0.99 h). The projected 2 h budget detects about 3.51 points for this pair, 5.94 for Fire–Hold, and 12.42 for Fire–Investigate. These projections are in `Artifacts/ml-checks/pilot.txt`.
+
+### ML data v2 bulk trials
+
+- The bulk runs produced 2,724 rows in 1,640 groups. All groups matched at t0. The first 552 groups used seed 500000. The remaining 1,088 used seed 510000 in a new session after switching on `-muteGameAudio`. The CSV and progress log agreed before restarting Unity.
+- Pilot and bulk together produced 3,255 rows in 1,957 groups, with one invalid group and 198 forced groups. Availability across the 1,957 groups was Hold 1,957, Investigate 691, Fire 316, Reload 166, TakeCover 61, FallBack 108, Flank 177 and Support 0.
+
+### ML data v2 strategy and prepared data
+
+- The user stopped the strategy top-up early to close the Mac. The batch recorded 31 completed rounds (16 Medium and 15 Hard), yielding 631 new segments. Conversion used only rounds with completed entries in `rounds.csv`. It excluded 16 strategy rows and 193 action rows from the unfinished round. The original CSVs remain available.
+- Conversion and both prepare commands passed. Prepared actions contain 2,509 rows from 1,212 paired groups (2,004 train, 505 test). Option rows were Hold 1,212, Investigate 683, Fire 301, Flank 177 and Reload 136. TakeCover, FallBack and Support contributed no paired training rows.
+- Prepared strategy contains 4,986 segments across 331 rounds (4,064 train, 922 test), including 4,355 re-labelled v1 segments. The shift check found no feature above its thresholds when comparing against the 83,873 v1 action rows. Prepared data is under `Artifacts/ml-data-v2-prep/`.
+- The three-second reward window can miss action benefits that arrive later.
+
+### ML data v2 action ranking
+
+- Selected ranking and regression XGBoost settings using the five saved training-group folds, then evaluated on the same held-out groups. Pairwise accuracy over 113 pairs with at least one point of reward difference was 80/113 for `XGBRanker`, 70/113 for `XGBRegressor` and 61/113 for the Utility AI choice. Ties count as errors.
+- The ranker used `rank:pairwise`, one query and sampling weight per trial group, dense reward ranks, 48 trees, depth 3 and learning rate 0.07. Over the 243 groups with a logged Utility AI choice, the ranker's mean observed gain was 2.34 reward points (group bootstrap 95% interval −0.33 to +5.18).
+- The exported ranker matched the Python model on 505 held-out rows in the C# parity harness. Maximum prediction error was 2.384 × 10⁻⁷. The candidate and metrics are under `Artifacts/ml-v2-eval/`.
+- A local strategy baseline selected LightGBM by grouped training CV (RMSE 37.69; held-out RMSE 35.58). Held-out self-normalized IPW estimates were −13.98 for the model and −14.16 for Utility AI. C# parity passed all 922 held-out rows with maximum prediction error 8.603 × 10⁻⁶.
+
+### ML data v2 comparison against a Fire-first rule
+
+- Out of 1,212 paired action groups, 713 (58.8%) had identical rewards across all available actions. The held-out sample had 150 such groups out of 243. The action data produced 113 held-out pairs with a difference of at least one point.
+- On those 113 pairs, Fire-first with Utility AI fallback ordered 77 correctly. The ranker ordered 80 correctly, the TPOT forest 76, and the tuned forest 70. The ranker gained 1.65 reward points against Fire-first over all 243 held-out groups (95% group bootstrap −0.67 to +4.17). All tuned estimators also had score intervals spanning zero against this rule.
+- The strategy data includes 300 Easy, 16 Medium, and 15 Hard rounds. Of 339 explored selections that differed from the Utility AI choice, 271 selected Freestyle, 38 Contain, 28 BoundingAdvance and 2 SplitSearch. PinAndFlank and CoveredRetreat had zero departures. The comparisons for sparsely explored plays lack coverage.
+- The private Kaggle jobs completed TPOT and the bounded retuning of RandomForest, XGBoost and LightGBM. The best strategy forest by grouped CV had RMSE 36.86. Its export was rejected after a maximum held-out prediction mismatch of 0.509. The LightGBM strategy baseline passed parity, with an off-policy estimate close to Utility AI.
+- The existing Unity comparison measures both ML policies together against Utility AI. A Fire-first arm would answer whether learned actions improve over the simpler rule. The Unity run was deferred after this audit. Neither Parquet table logs distinct cover destinations and their outcomes. See `Artifacts/ml-v2-eval/fire-rule-audit.json` for the offline comparisons.

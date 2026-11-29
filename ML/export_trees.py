@@ -82,12 +82,12 @@ def _sk_tree(t, feat_map):
             t.missing_go_to_left.astype(bool), t.value[:, 0, 0])
 
 
-def _xgb_trees(est, out, a, b):
+def _xgb_trees(est, out, a, b, objective="reg:squarederror"):
     booster = est.get_booster()
     cfg = json.loads(booster.save_config())["learner"]
     obj = cfg["objective"]["name"]
-    if obj != "reg:squarederror":
-        raise ValueError(f"cannot export: XGBoost objective '{obj}' (only reg:squarederror)")
+    if obj != objective:
+        raise ValueError(f"cannot export: XGBoost objective '{obj}' (expected {objective})")
     if cfg["gradient_booster"]["name"] != "gbtree":
         raise ValueError(f"cannot export: XGBoost booster '{cfg['gradient_booster']['name']}' (only gbtree)")
     if int(cfg["learner_model_param"].get("num_target", 1)) != 1:
@@ -171,6 +171,8 @@ def export_model(model, spec, use_in_game=True, y_train=None):
         model_type, base = ("sum" if isinstance(est, DecisionTreeRegressor) else "mean"), 0.0
     elif type(est).__name__ == "XGBRegressor":
         model_type, base = _xgb_trees(est, out, a, b)
+    elif type(est).__name__ == "XGBRanker" and spec["kind"] == "actions":
+        model_type, base = _xgb_trees(est, out, a, b, objective="rank:pairwise")
     elif type(est).__name__ == "LGBMRegressor":
         model_type, base = _lgbm_trees(est, out, a, b)
     else:

@@ -14,7 +14,7 @@ from sklearn.neighbors import KNeighborsRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
 from sklearn.tree import DecisionTreeRegressor
-from xgboost import XGBRegressor
+from xgboost import XGBRanker, XGBRegressor
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import export_trees as ex  # noqa: E402
@@ -100,6 +100,16 @@ def test_refuses_other_objective(xy):
         ex.export_model(XGBRegressor(n_estimators=3, objective="reg:absoluteerror").fit(X, y), SPEC)
     with pytest.raises(ValueError, match="objective"):
         ex.export_model(LGBMRegressor(n_estimators=3, objective="l1", verbose=-1).fit(X, y), SPEC)
+
+
+def test_export_action_ranker_scores(xy):
+    X, y = xy
+    qid = np.repeat(np.arange(len(y) // 2), 2)
+    relevance = (y.reshape(-1, 2) >= y.reshape(-1, 2).mean(axis=1, keepdims=True)).ravel().astype(int)
+    model = XGBRanker(objective="rank:pairwise", n_estimators=5, max_depth=3, n_jobs=1)
+    model.fit(X, relevance, qid=qid)
+    exported = ex.export_model(model, {**SPEC, "kind": "actions", "target": "reward_centred"})
+    np.testing.assert_allclose(ex.predict_json(exported, X), model.predict(X.astype(np.float32)), atol=1e-6)
 
 
 @pytest.mark.parametrize("flag", ["true", "false"])

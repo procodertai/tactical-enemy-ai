@@ -27,10 +27,23 @@ namespace TacticalGame
         public PlayerBot Bot { get { if (bot == null && GameSession.Instance != null && GameSession.Instance.player != null) GameSession.Instance.player.TryGetComponent(out bot); return bot; } }
         public IReadOnlyList<UtilityEnemyController> Guards => guards;
         MLPolicy policy;
+        int comparisonStartFrame, comparisonHorizon;
+        float comparisonDt;
+        public int ComparisonFrames { get; private set; }
+        public string ComparisonEnd { get; private set; }
+        public string ComparisonEndReason { get; private set; }
         public UtilityEnemyController SelectedGuard => selected >= 0 && selected < guards.Count ? guards[selected] : null;
         public CameraMode CameraMode { get; private set; } = CameraMode.Map;
         public ScriptedIntruder Intruder { get; private set; }
         public SquadTactician Tactician { get; private set; }
+
+        void Awake()
+        {
+            if (!Application.isBatchMode || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-muteGameAudio") < 0) return;
+            if (AudioListener.volume == 0f) return;
+            AudioListener.volume = 0f;
+            Debug.Log("Game audio muted for batch collection (AudioListener.volume=" + AudioListener.volume + ").");
+        }
 
         void Update()
         {
@@ -54,10 +67,54 @@ namespace TacticalGame
                 return;
             }
             if (game.State != RoundState.Playing) return;
+            if (policy != null && policy.ComparisonSelector.HasValue) return;
             HandleKeys();
             UpdatePointer();
             float wanted = frozen ? 0f : slow ? .4f : BotRoundRunner.Active ? BotRoundRunner.Plan.TimeScale : MLTrialRunner.Active ? 1f : ForcedTimeScale;
             if (!Mathf.Approximately(Time.timeScale, wanted)) Time.timeScale = wanted;
+        }
+
+        public MLPolicy BeginActionComparison(GameSession game, MLActionSelector selector, MLTreeModel model,
+            BotProfile profile, BotGoal goal, int seed, int horizonFrames, float stepDt)
+        {
+            if (started || game != GameSession.Instance || game.State != RoundState.Briefing)
+                throw new System.InvalidOperationException("Action comparison requires a fresh mission briefing.");
+            comparisonStartFrame = Time.frameCount;
+            comparisonHorizon = horizonFrames;
+            comparisonDt = stepDt;
+            game.Begin();
+            StartDemo(game);
+            policy.ConfigureComparison(selector, model);
+            if (!game.player.TryGetComponent(out bot)) bot = game.player.gameObject.AddComponent<PlayerBot>();
+            bot.Configure(profile, goal, seed);
+            bot.enabled = true;
+            return policy;
+        }
+
+        void LateUpdate()
+        {
+            if (comparisonHorizon <= 0 || ComparisonEnd != null || Time.frameCount == comparisonStartFrame) return;
+            var game = GameSession.Instance;
+            if (game == null) return;
+            ComparisonFrames = Time.frameCount - comparisonStartFrame;
+            bool badStep = Mathf.Abs(Time.deltaTime - comparisonDt) > 0.00001f;
+            if (badStep || (game.State != RoundState.Playing && game.State != RoundState.Won && game.State != RoundState.Lost))
+            {
+                ComparisonEnd = "Interrupted";
+                ComparisonEndReason = "Unexpected round state or step (state=" + game.State + ", deltaTime=" + Time.deltaTime + ")";
+                game.Pause();
+            }
+            else if (game.State == RoundState.Won || game.State == RoundState.Lost)
+            {
+                ComparisonEnd = game.State == RoundState.Won ? "Won" : game.Remaining <= 0f ? "MissionTimeout" : "Lost";
+                ComparisonEndReason = game.Outcome;
+            }
+            else if (ComparisonFrames >= comparisonHorizon)
+            {
+                ComparisonEnd = "HorizonReached";
+                ComparisonEndReason = "Prespecified evaluation horizon reached";
+                game.Pause();
+            }
         }
 
         void StartDemo(GameSession game)
@@ -205,7 +262,7 @@ namespace TacticalGame
             }
             if (!BotRoundRunner.Active)
             {
-                if (Input.GetKeyDown(KeyCode.I)) MLDataLogger.Mode = (MLAiMode)(((int)MLDataLogger.Mode + 1) % 3);
+                if (Input.GetKeyDown(KeyCode.I)) MLDataLogger.Mode = (MLAiMode)(((int)MLDataLogger.Mode + 1) % 4);
                 if (Input.GetKeyDown(KeyCode.Y)) MLDataLogger.Enabled = !MLDataLogger.Enabled;
             }
             if (Input.GetKeyDown(KeyCode.P)) frozen = !frozen;
@@ -358,7 +415,13 @@ namespace TacticalGame
             string hints = manual ? "V Watch" : "V Play";
             hints += bot != null && bot.enabled ? $"   ·   K  Bot: {bot.Profile.Skill} / {bot.Goal}" : "   ·   K  Bot";
             hints += $"   ·   M Difficulty: {Tactician.Difficulty}";
-            string aiMode = MLDataLogger.Mode == MLAiMode.ML && policy != null && policy.ModelMissing ? "ML (" + (policy.ActionMissing && policy.StrategyMissing ? "action+strategy" : policy.ActionMissing ? "action" : "strategy") + " model missing → Utility AI)" : MLDataLogger.Mode.ToString();
+            string aiMode = MLDataLogger.Mode == MLAiMode.ML ? "ML (legacy)" : MLDataLogger.Mode.ToString();
+            if (policy != null && (MLDataLogger.Mode == MLAiMode.MLAction || MLDataLogger.Mode == MLAiMode.ML))
+            {
+                if (policy.ActionMissing) aiMode += " (action model unavailable → Utility AI)";
+                if (MLDataLogger.Mode == MLAiMode.ML && policy.StrategyMissing) aiMode += " (strategy model unavailable → Utility AI)";
+            }
+            if (policy != null && policy.ComparisonSelector.HasValue) aiMode = policy.ComparisonSelector.Value.ToString();
             hints += $"   ·   I AI: {aiMode}   ·   Y Log: {(MLDataLogger.Enabled ? "on" : "off")}";
             if (CameraMode == CameraMode.Map) hints += "   ·   Scroll or U / J Zoom";
             if (manual && game.player.rifle != null)

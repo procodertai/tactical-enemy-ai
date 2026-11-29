@@ -4,8 +4,17 @@ using UnityEngine;
 
 namespace TacticalGame
 {
-    // ML AI mode: scores the options the Utility AI already gates with the exported tree models.
-    // Replaces scores only; availability, forced rules and Assign stay the Utility AI's.
+    public enum MLActionSelector { Utility, FireFirst, Learned }
+
+    public struct MLActionCommit
+    {
+        public MLActionSelector? Selector;
+        public EnemyAction? Action;
+        public EnemyAction? PreviousAction;
+        public float Until;
+    }
+
+    // Scores only the legal actions that the guard controller presents.
     [DefaultExecutionOrder(90)]
     public sealed class MLPolicy : MonoBehaviour
     {
@@ -15,23 +24,37 @@ namespace TacticalGame
         readonly string[] actionCells = new string[MLCsv.ActionColumns.Length];
         readonly string[] strategyCells = new string[MLCsv.StrategyColumns.Length];
         readonly string[] context = new string[MLCsv.ContextColumns.Length];
-        readonly float[] preds = new float[4];
         readonly EnemyAction[] opts = new EnemyAction[4];
         readonly bool[] avail = new bool[4];
         readonly float[] playPreds = new float[Enum.GetValues(typeof(SquadPlay)).Length];
         readonly HashSet<string> warned = new HashSet<string>();
-        float[] nextTick, holdUntil;
-        string[] prevAction;
         SquadDemoDirector director;
         SquadTactician tactician;
         MLDataLogger logger;
-        bool wasActive;
+        float[] legacyNextTick, legacyHoldUntil;
+        EnemyAction?[] legacyPreviousAction;
+        bool legacyWasActive, legacyFailed;
 
-        // True when a model file is missing or unreadable (a strategy model marked useInGame=false is not "missing").
-        public bool ModelMissing { get; private set; }
-        public bool ActionMissing { get; private set; }
-        public bool StrategyMissing { get; private set; }
-        public static bool Active { get { return MLDataLogger.Mode == MLAiMode.ML && !BotRoundRunner.Active; } }
+        public bool ActionMissing => !SupportsActionModel(actionModel);
+
+        public static bool SupportsActionModel(MLTreeModel model)
+        {
+            return model != null && model.UseInGame && model.Kind == "action" && model.OptionColumn == "chosen_action";
+        }
+        public bool StrategyMissing => strategyModel == null;
+        public MLActionSelector? ComparisonSelector { get; private set; }
+        public int ActiveFrames { get; private set; }
+        public int Decisions { get; private set; }
+        public int ForcedFrames { get; private set; }
+        public int ChoiceOpportunities { get; private set; }
+        public int ScoredOptions { get; private set; }
+        public int LearnedChoices { get; private set; }
+        public int DifferentFromUtility { get; private set; }
+        public int Fallbacks { get; private set; }
+        public int UnsupportedOptions { get; private set; }
+        public string FirstFallbackReason { get; private set; }
+        public bool UsesUtilityStrategy => ComparisonSelector.HasValue || !LegacyStrategyActive;
+        bool LegacyStrategyActive => !legacyFailed && MLDataLogger.Mode == MLAiMode.ML && !BotRoundRunner.Active;
 
         void Awake()
         {
@@ -39,22 +62,20 @@ namespace TacticalGame
             logger = GetComponent<MLDataLogger>();
             tactician = director != null ? director.Tactician : null;
             if (director == null || tactician == null || logger == null) { enabled = false; return; }
-            nextTick = new float[director.Guards.Count];
-            holdUntil = new float[director.Guards.Count];
-            prevAction = new string[director.Guards.Count];
+            legacyNextTick = new float[director.Guards.Count];
+            legacyHoldUntil = new float[director.Guards.Count];
+            legacyPreviousAction = new EnemyAction?[director.Guards.Count];
             LoadModel("ML/action_model", MLCsv.ActionColumns, out actionModel, out actionEnc, out actionX);
             LoadModel("ML/strategy_model", MLCsv.StrategyColumns, out strategyModel, out strategyEnc, out strategyX);
-            ActionMissing = actionModel == null; StrategyMissing = strategyModel == null;
-            ModelMissing = ActionMissing || StrategyMissing;
             if (strategyModel != null && strategyModel.UseInGame) tactician.ScoreOverride = OverridePlays;
+            foreach (var guard in director.Guards) guard.DemoActionPolicy = this;
         }
 
-        // Missing or corrupt file: leave the outputs null, warn once, never throw.
         void LoadModel(string path, string[] columns, out MLTreeModel model, out MLFeatureEncoder enc, out float[] x)
         {
             model = null; enc = null; x = null;
             var asset = Resources.Load<TextAsset>(path);
-            if (asset == null) { Debug.LogWarning("ML model missing: Resources/" + path + ".json. Using Utility AI for that level."); return; }
+            if (asset == null) return;
             try
             {
                 var m = MLTreeModel.FromJson(asset.text);
@@ -62,7 +83,18 @@ namespace TacticalGame
                 x = new float[m.FeatureCount];
                 model = m;
             }
-            catch (Exception e) { enc = null; x = null; Debug.LogWarning("ML model " + path + " unusable, using Utility AI: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("ML model " + path + " unusable: " + e.Message); }
+        }
+
+        public void ConfigureComparison(MLActionSelector selector, MLTreeModel model)
+        {
+            ComparisonSelector = selector;
+            tactician.ScoreOverride = null;
+            tactician.SwitchMarginOverride = null;
+            if (selector != MLActionSelector.Learned) return;
+            actionModel = model;
+            actionEnc = model == null ? null : new MLFeatureEncoder(model, MLCsv.ActionColumns);
+            actionX = model == null ? null : new float[model.FeatureCount];
         }
 
         void OnDestroy()
@@ -77,75 +109,172 @@ namespace TacticalGame
 
         void LateUpdate()
         {
-            try { Step(); }
+            bool active = LegacyStrategyActive && !ComparisonSelector.HasValue;
+            if (!active)
+            {
+                if (legacyWasActive)
+                    foreach (var guard in director.Guards)
+                        if (guard != null) guard.ClearDemoOverride();
+                legacyWasActive = false;
+                return;
+            }
+            legacyWasActive = true;
+            var game = GameSession.Instance;
+            if (ActionMissing || game == null || !game.CanControl || Time.deltaTime <= 0f) return;
+            try
+            {
+                var guards = director.Guards;
+                for (int i = 0; i < guards.Count; i++)
+                {
+                    var guard = guards[i];
+                    if (!guard.Alive || Time.time < legacyNextTick[i]) continue;
+                    legacyNextTick[i] = Mathf.Max(legacyNextTick[i] + MLExplore.TickSeconds, Time.time);
+                    var d = guard.LastDemoDecision;
+                    if (d.Time != Time.time || (guard.DemoOverride.HasValue && Time.time < legacyHoldUntil[i])) continue;
+                    if (d.Forced)
+                    {
+                        legacyPreviousAction[i] = guard.DemoOverride ?? d.UtilityChoice;
+                        continue;
+                    }
+                    string error = TryLearnedAction(guard, d, legacyPreviousAction[i], true, out EnemyAction choice);
+                    if (error != null)
+                    {
+                        Warn(error);
+                        guard.ClearDemoOverride();
+                        legacyPreviousAction[i] = d.UtilityChoice;
+                        continue;
+                    }
+                    guard.ForceDemoAction(choice, MLExplore.HoldSeconds + 2f * MLExplore.TickSeconds);
+                    legacyHoldUntil[i] = Time.time + MLExplore.HoldSeconds;
+                    legacyPreviousAction[i] = choice;
+                }
+            }
             catch (Exception e)
             {
                 Debug.LogException(e);
-                foreach (var g in director.Guards) if (g != null) g.ClearDemoOverride();
-                tactician.ScoreOverride = null;
-                enabled = false; // Utility AI from here on
+                foreach (var guard in director.Guards) if (guard != null) guard.ClearDemoOverride();
+                if (tactician != null) tactician.ScoreOverride = null;
+                legacyFailed = true;
             }
         }
 
-        void Step()
+        // Called by the controller after it computes this frame's hard rules and legal action mask.
+        internal EnemyAction? SelectAction(UtilityEnemyController guard, UtilityEnemyController.DemoDecision d, ref MLActionCommit commit)
         {
-            bool active = Active;
-            if (!active)
+            MLActionSelector? selector = ComparisonSelector;
+            if (!selector.HasValue && !BotRoundRunner.Active && !MLTrialRunner.Active
+                && MLDataLogger.Mode == MLAiMode.MLAction)
+                selector = MLActionSelector.Learned;
+            if (selector != commit.Selector) commit = new MLActionCommit { Selector = selector };
+            if (!selector.HasValue) return null;
+
+            ActiveFrames++;
+            if (d.Forced)
             {
-                if (wasActive) foreach (var g in director.Guards) if (g != null) g.ClearDemoOverride();
-                wasActive = false;
-                return;
+                commit.Action = null;
+                commit.PreviousAction = d.UtilityChoice;
+                ForcedFrames++;
+                return d.UtilityChoice;
             }
-            wasActive = true;
-            var game = GameSession.Instance;
-            if (actionModel == null || game == null || !game.CanControl || Time.deltaTime <= 0f) return;
-            var guards = director.Guards;
-            for (int i = 0; i < guards.Count; i++)
+            float now = MLTrialRunner.GameplayTime;
+            if (KeepCommit(d, commit, now)) return commit.Action.Value;
+
+            Decisions++;
+            if (d.AvailMove || d.AvailFire || d.AvailReload) ChoiceOpportunities++;
+            EnemyAction choice = d.UtilityChoice;
+            switch (selector.Value)
             {
-                var u = guards[i];
-                if (!u.Alive || Time.time < nextTick[i]) continue;
-                nextTick[i] = Mathf.Max(nextTick[i] + MLExplore.TickSeconds, Time.time);
-                Tick(u, i);
+                case MLActionSelector.FireFirst:
+                    choice = FireFirst(d);
+                    break;
+                case MLActionSelector.Learned:
+                    string error;
+                    try { error = TryLearnedAction(guard, d, commit.PreviousAction, false, out choice); }
+                    catch (Exception e) { error = e.Message; }
+                    if (error != null)
+                    {
+                        Fallbacks++;
+                        if (FirstFallbackReason == null) FirstFallbackReason = error;
+                        Warn(error);
+                        commit.Action = null;
+                        commit.PreviousAction = d.UtilityChoice;
+                        return d.UtilityChoice;
+                    }
+                    LearnedChoices++;
+                    break;
             }
+
+            if (choice != d.UtilityChoice) DifferentFromUtility++;
+            commit.Action = commit.PreviousAction = choice;
+            commit.Until = now + MLExplore.HoldSeconds;
+            return choice;
         }
 
-        // Commit an ML action for HoldSeconds; an expired or cleared override ends the hold early.
-        public static bool ShouldDecide(float now, float holdUntil, bool overrideActive) { return !overrideActive || now >= holdUntil; }
-
-        void Tick(UtilityEnemyController u, int index)
+        public static bool KeepCommit(UtilityEnemyController.DemoDecision d, MLActionCommit commit, float now)
         {
-            var d = u.LastDemoDecision;
-            if (d.Time != Time.time) return; // the controller did not decide this frame
-            if (!ShouldDecide(Time.time, holdUntil[index], u.DemoOverride.HasValue)) return;
-            if (d.Forced) { prevAction[index] = (u.DemoOverride ?? d.UtilityChoice).ToString(); return; }
+            if (!commit.Action.HasValue) return false;
+            var action = commit.Action.Value;
+            bool available = action == EnemyAction.Hold || (action == d.MoveAction && d.AvailMove)
+                || (action == EnemyAction.Fire && d.AvailFire) || (action == EnemyAction.Reload && d.AvailReload);
+            return MLExplore.KeepOverride(d.Forced, now, commit.Until, available);
+        }
+
+        public static EnemyAction FireFirst(UtilityEnemyController.DemoDecision d)
+        {
+            return !d.Forced && d.AvailFire ? EnemyAction.Fire : d.UtilityChoice;
+        }
+
+        string TryLearnedAction(UtilityEnemyController guard, UtilityEnemyController.DemoDecision d, EnemyAction? prev,
+            bool legacy, out EnemyAction choice)
+        {
+            choice = d.UtilityChoice;
+            if (ActionMissing) return "action model missing or disabled";
             opts[0] = d.MoveAction; opts[1] = EnemyAction.Reload; opts[2] = EnemyAction.Fire; opts[3] = EnemyAction.Hold;
             avail[0] = d.AvailMove; avail[1] = d.AvailReload; avail[2] = d.AvailFire; avail[3] = true;
-            MLRows.Teammates(director.Guards, u, out int alive, out int seeing);
+            MLRows.Teammates(director.Guards, guard, out int alive, out int seeing);
             logger.FillContext(context);
-            MLRows.ActionCells(actionCells, context, u, d, logger.CachedPlay, logger.CachedHeard, logger.CachedContactTime,
-                alive, seeing, prevAction[index], d.UtilityChoice.ToString(), false, 1f, null);
-            int best = -1;
-            for (int i = 0; i < 4; i++)
+            MLRows.ActionCells(actionCells, context, guard, d, legacy ? logger.CachedPlay : tactician.CurrentPlay,
+                legacy ? logger.CachedHeard : tactician.HeardContact, legacy ? logger.CachedContactTime : tactician.ContactTime,
+                alive, seeing, prev.HasValue ? prev.Value.ToString() : null, d.UtilityChoice.ToString(), false, 1f, null);
+
+            float best = float.NegativeInfinity;
+            for (int i = 0; i < opts.Length; i++)
             {
                 if (!avail[i]) continue;
+                if (ComparisonSelector.HasValue && !HasFrozenTrainingSupport(opts[i]))
+                {
+                    UnsupportedOptions++;
+                    return "legal action outside frozen training support: " + opts[i];
+                }
                 actionCells[MLRows.ActionChosen] = opts[i].ToString();
-                if (!actionEnc.TryEncode(actionCells, actionX, out string error)) { Warn(error); best = -1; break; }
-                float p = actionModel.Predict(actionX);
-                if (float.IsNaN(p)) { Warn("action model returned NaN"); best = -1; break; }
-                preds[i] = p;
-                if (best < 0 || p > preds[best] || p == preds[best] && opts[i] == d.UtilityChoice) best = i;
+                if (!actionEnc.TryEncode(actionCells, actionX, out string error)) return error;
+                float prediction = actionModel.Predict(actionX);
+                if (float.IsNaN(prediction) || float.IsInfinity(prediction)) return "action model returned a non-finite score";
+                if (!legacy) ScoredOptions++;
+                if (prediction > best || (prediction == best && opts[i] == d.UtilityChoice))
+                {
+                    best = prediction;
+                    choice = opts[i];
+                }
             }
-            if (best < 0) { u.ClearDemoOverride(); prevAction[index] = d.UtilityChoice.ToString(); return; }
-            // Keep the override alive until the policy's next decision tick.
-            u.ForceDemoAction(opts[best], MLExplore.HoldSeconds + MLExplore.TickSeconds);
-            holdUntil[index] = Time.time + MLExplore.HoldSeconds;
-            prevAction[index] = opts[best].ToString();
+            return null;
+        }
+
+        public static bool HasFrozenTrainingSupport(EnemyAction action)
+        {
+            return action == EnemyAction.Hold || action == EnemyAction.Investigate || action == EnemyAction.Fire
+                || action == EnemyAction.Flank || action == EnemyAction.Reload;
         }
 
         // Called inside SquadTactician.Think; scores arrive as a copy and are replaced only if every available play encodes.
         PlayScore[] OverridePlays(PlayScore[] scores)
         {
-            if (!Active || strategyModel == null || tactician.LastSnapshot.Members == null) return scores;
+            if (UsesUtilityStrategy)
+            {
+                tactician.SwitchMarginOverride = null;
+                return scores;
+            }
+            if (strategyModel == null || tactician.LastSnapshot.Members == null) return scores;
             logger.FillContext(context);
             if (tactician.UtilityPlay == SquadPlay.CoveredRetreat) return scores;
             string prev = tactician.FirstThink ? "" : tactician.CurrentPlay.ToString();

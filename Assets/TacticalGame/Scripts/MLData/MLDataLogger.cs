@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace TacticalGame
 {
-    public enum MLAiMode { UtilityAI, Explore, ML }
+    public enum MLAiMode { UtilityAI, Explore, ML, MLAction }
 
     // Writes one CSV row per guard decision tick and one per squad play segment while the demo runs.
     // One instance logs at most one round; the scene reload that starts the next round creates a new one.
@@ -98,7 +98,7 @@ namespace TacticalGame
         void StopExplore()
         {
             if (tactician != null) { tactician.ExploreRate = 0f; tactician.ExploreRng = null; }
-            if (Mode == MLAiMode.ML) return; // the ML policy owns the guard overrides
+            if (Mode == MLAiMode.ML) return; // legacy ML owns the asynchronous guard overrides
             foreach (var g in guards) if (g.ctrl != null) g.ctrl.ClearDemoOverride();
         }
 
@@ -266,7 +266,6 @@ namespace TacticalGame
             int ui = -1;
             for (int i = 0; i < 4; i++) if (g.opts[i] == d.UtilityChoice) { ui = i; break; }
             float propensity = 1f;
-            bool ml = Mode == MLAiMode.ML;
             if (Mode == MLAiMode.Explore && !d.Forced && !u.DemoOverride.HasValue && ui >= 0 && g.avail[ui])
             {
                 var pick = MLExplore.Choose(g.avail, ui, rng, MLExplore.Rate);
@@ -279,10 +278,9 @@ namespace TacticalGame
             }
             var ov = u.DemoOverride;
             float? commitAge = null;
-            // ML mode never explores: its overrides are the policy's choice, logged as explored 0 / propensity 1.
-            bool explored = ov.HasValue && !ml;
+            bool explored = ov.HasValue && Mode != MLAiMode.ML && Mode != MLAiMode.MLAction;
             if (explored) { propensity = g.pickPropensity; commitAge = Time.time - g.pickTime; }
-            string chosen = (ov.HasValue ? ov.Value : d.UtilityChoice).ToString();
+            string chosen = (Mode == MLAiMode.MLAction ? u.CurrentAction : ov ?? d.UtilityChoice).ToString();
 
             MLRows.Teammates(director.Guards, u, out int alive, out int seeing);
             var cells = new string[MLCsv.ActionColumns.Length];

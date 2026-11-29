@@ -119,6 +119,14 @@ def test_log_off_end_reason_converts(tmp_path):
     assert "log_off" in set(pd.read_parquet(out / "strategy.parquet").end_reason)
 
 
+def test_ml_action_mode_converts(tmp_path):
+    make_logs(tmp_path / "logs", ai_mode="MLAction")
+    rc, out = run(tmp_path)
+    assert rc == 0
+    for kind in ("actions", "strategy"):
+        assert set(pd.read_parquet(out / f"{kind}.parquet").ai_mode) == {"MLAction"}
+
+
 def test_categories_are_fixed_enum_lists(tmp_path):
     make_logs(tmp_path / "logs")  # only one value per enum occurs in the data
     rc, out = run(tmp_path)

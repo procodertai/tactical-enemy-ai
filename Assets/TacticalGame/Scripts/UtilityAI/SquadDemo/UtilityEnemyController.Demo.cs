@@ -28,6 +28,8 @@ namespace TacticalGame
             public Vector3? Contact;
         }
         float demoActionSince, demoOverrideUntil;
+        MLActionCommit demoActionCommit;
+        internal MLPolicy DemoActionPolicy { get; set; }
         public DemoDecision LastDemoDecision { get; private set; }
         public Vector3? DemoContact => demoContact;
         public float DemoActionHeld => MLTrialRunner.GameplayTime - demoActionSince;
@@ -163,8 +165,12 @@ namespace TacticalGame
                 CanMove = canMove, AvailMove = move.Available, AvailReload = reload.Available, AvailFire = Scores[2].Available,
                 Forced = forced, MoveAction = orderAction, UtilityChoice = utility, Time = Time.time
             };
-            var next = utility;
-            if (DemoOverride.HasValue)
+            EnemyAction? selected = DemoActionPolicy != null && DemoActionPolicy.isActiveAndEnabled
+                ? DemoActionPolicy.SelectAction(this, LastDemoDecision, ref demoActionCommit)
+                : null;
+            var next = selected ?? utility;
+            if (selected.HasValue) DemoOverride = null;
+            else if (DemoOverride.HasValue)
             {
                 bool available = false;
                 foreach (var score in Scores) if (score.Action == DemoOverride.Value && score.Available) available = true;

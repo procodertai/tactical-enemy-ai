@@ -104,6 +104,28 @@ Process: ONE fix pass for all of the above + one scoped re-review, then Task 8.
 
 **Final fix pass (done 2026-11-29 ~16:00 +07; report `.superpowers/sdd/2026-11-29-ml-data-v2/final-fix-report.md`):** C1, I1, I2, I3, I4, I6, I7 fixed; batches default to `-stepDt` 1/60; `bot_aware` column added; smoke folders moved to `Artifacts/ml-logs-smoke/`. Tests: compile PASS, pytest 147 passed / 2 skipped, CheckLogicBatch PASS, TrialsBatch 12 groups OK (damaged guards 2/5 forced vs 0/7 at full health, was 4/4). **OPEN:** `DeterminismBatch -groups 10 -seed 1` FAILs at 1/60 (15/16 = 0.938 < 0.95; group 2, t0 `contact_age_s` frame jitter), reproduced with the fixes disabled, so it predates this pass; it PASSes at `-stepDt 0.02`. Resolve before the pilot.
 
+## 5c. STATUS UPDATE 2026-11-29 19:40 +07 — Task 8 is DONE (by other agents)
+- Gates: Determinism PASS 16/16 at 1/60 (16:10); StepResolution 1/60 vs 1/120 PASS 14/16.
+- Pilot PASS (317 groups); bulk 1,640 groups; total 3,255 trial rows / 1,957 groups; strategy top-up 31 rounds (Medium/Hard) — stopped early by the user.
+- Converted to `Artifacts/ml-data/` (trials.parquet, strategy.parquet incl. 4,355 re-labelled v1 segments); prepared data in `Artifacts/ml-data-v2-prep/`; shift check clean. Numbers in `Docs/VERIFICATION.md` ("ML data v2 ..." sections).
+- The user committed the trial timer change in `09318f7`. Squad and guard timers use scene-relative frame time while `MLTrialRunner` is active. The verified 1/60 s data was collected with that change.
+- **Next (section C below): search → evaluate → export → parity → in-game comparison.** Before the in-game comparison fix the MLPolicy hold gap (Task 1 minor: after a 3 s hold ends the guard can run the Utility choice for a tick).
+
+## 5d. Training status 2026-11-29 19:48 +07
+- MLPolicy hold gap fixed (override = HoldSeconds + 2 ticks; compile PASS; uncommitted).
+- Kaggle dataset `thienlq/last-light-ml` **Version 4** = v2 code + `ml-data/{actions,strategy,trials}.parquet`.
+- **TPOT stage running** (CPU, TPOT_MINUTES=120, started ~19:42 +07): `last-light-ml-actions` **V3** (KIND `trials_group`) and `last-light-ml-strategy` **V3** (KIND `strategy`, target_v2). Old notebook-output inputs were removed (only the dataset is attached) → should print `STAGE tpot`; verify in the log when done (~21:45).
+- Next: read both TPOT summaries (download output via in-page fetch `/kernels/svzip/<scriptVersionId>` → base64 → local zip, as done before); report to the user; then grid stage = Edit → Add Input (own V3 output) → commit V4 (GRID_HOURS 1.5); then `kaggle_evaluate.ipynb` (inputs: dataset + both notebooks' latest outputs) → download `out/eval/*` (best_exportable.joblib) → `python ML/export_trees.py --model ... --prep ...` locally → `bash Tools/run-ml-parity.sh` → Unity "Check model parity" + `MLDataChecks.RunComparisonBatch` → honest write-up in `Docs/VERIFICATION.md` / `Docs/ML_AI.md`.
+
+## 5e. 2026-11-29 21:57 +07 — TPOT done, grid running
+- TPOT V3 results (CV RMSE vs train-target std):
+  - **actions/trials_group**: winner GradientBoosting(huber) 16.36 vs 17.27 (R²≈0.10); top tree RF 16.53.
+  - **strategy**: winner Stacked ExtraTrees 35.88 vs 48.47 (R²≈0.45); top tree RF 36.69.
+- GradientBoosting and Stacked are NOT exportable to C#; evaluate's `best_exportable` will pick a tree family (RF/ET).
+- **Grid V4 running** on both notebooks (own V3 output attached; started ~21:55 +07; up to 1.5 h per target, 2 targets each → done by ~01:00).
+- Then: `kaggle_evaluate.ipynb` as a new notebook with inputs = dataset + latest outputs of both notebooks → download `out/eval/*` → export locally → parity → Unity comparison.
+- Kaggle also shows other "Last Light ML v2" notebooks (V2) run by other agents — not ours; leave them alone.
+
 ## 6. What to do next, in order
 **A.** Fix section 5b (one fix pass + scoped re-review). Check the ledger/handoff for whether a fix agent already did it.
 

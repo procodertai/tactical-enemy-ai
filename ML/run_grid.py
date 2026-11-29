@@ -106,6 +106,8 @@ def main(argv=None):
     ap.add_argument("--target-frac", type=float, default=0.8, help="size the grid to this fraction of --budget-cu")
     ap.add_argument("--sample-max", type=int, default=40, help="cap on the timing sample (1%% of a huge grid is too slow to time)")
     a = ap.parse_args(argv)
+    if a.max_combos is not None and a.max_combos < 1:
+        ap.error("--max-combos must be positive")
     prep = Path(a.prep)
     out = Path(a.out) / prep.name
     if a.tpot is None and a.target != "family":
@@ -175,8 +177,16 @@ def main(argv=None):
         spc, sample_cu = secs / len(picks) * SAFETY, a.cu_per_hour * secs / 3600
         print(f"timed {len(picks)} combinations in {secs:.1f}s ({spc:.2f}s/combo incl. safety x{SAFETY}); wide grid would cost "
               f"{budget.estimate_cu(spc * n_wide, 1, a.cu_per_hour):.2f} CU")
-        grid, notes = grids.fit_to_budget(wide, spc, a.cu_per_hour, a.budget_cu * a.target_frac - sample_cu, grids.PRIORITY.get(family),
-                                          params, a.max_combos)
+        remaining_cu = a.budget_cu * a.target_frac - sample_cu
+        grid, notes = grids.fit_to_budget(wide, spc, a.cu_per_hour, remaining_cu, grids.PRIORITY.get(family), params, a.max_combos)
+        if a.max_combos is not None:
+            combo_cost = budget.estimate_cu(spc, 1, a.cu_per_hour)
+            combo_limit = a.max_combos
+            if combo_cost > 0:
+                combo_limit = min(combo_limit, max(1, int(remaining_cu / combo_cost)))
+            if grids.size(grid) > combo_limit:
+                grid = grids.cap_combinations(grid, combo_limit, params, SEED)
+                notes.append(f"sampled {grids.size(grid)} whole combinations to fit the cap")
         est = budget.estimate_cu(spc * grids.size(grid), 1, a.cu_per_hour)
         print(f"final grid: {grids.size(grid)} combinations x {len(folds)} folds = {grids.size(grid) * len(folds)} fits; "
               f"estimated {est:.2f} CU (budget {a.budget_cu}); thinned: {'; '.join(notes) or 'nothing'}")

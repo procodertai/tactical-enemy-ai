@@ -119,6 +119,20 @@ def stratified_sample(grid, n, seed=20261128):
     return out[:max(n, len(subgrids(grid)))]
 
 
+def cap_combinations(grid, n, keep, seed=20261128):
+    """Sample whole combinations when a Cartesian grid cannot fit the cap."""
+    # Start with the closest available configuration to the estimator's current settings.
+    anchors = [{k: keep[k] if k in keep and keep[k] in vals else vals[0] for k, vals in g.items()}
+               for g in subgrids(grid)]
+    sample = []
+    for combo in anchors + stratified_sample(grid, n + len(anchors), seed):
+        if combo not in sample:
+            sample.append(combo)
+        if len(sample) == n:
+            break
+    return [{k: [v] for k, v in combo.items()} for combo in sample]
+
+
 def fit_to_budget(grid, seconds_per_combo, cu_per_hour, remaining_cu, priority=None, keep=None, max_combos=None):
     """Drop levels from the lowest-priority axes first (evenly: always remove the interior level whose neighbours are
     closest) until the estimated CU fits. Ends and the `keep` (TPOT) values are never dropped.

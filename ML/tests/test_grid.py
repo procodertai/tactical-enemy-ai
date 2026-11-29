@@ -74,7 +74,7 @@ def test_grid_resume_skips_finished_chunks(tmp_path, monkeypatch):
 
 def test_budget_guard_aborts(tmp_path, monkeypatch):
     args, out = setup(tmp_path)
-    monkeypatch.setattr(run_grid, "time_sample", lambda s, c: 36000.0)
+    monkeypatch.setattr(run_grid, "time_sample", lambda s, c: 3600000.0)
     with pytest.raises(budget.BudgetExceeded, match="exceeds"):
         run_grid.main(args)
     assert not (out / "grid_winner_results.csv").exists()
@@ -116,6 +116,17 @@ def test_nested_pipeline_with_nan_gets_imputer(tmp_path, monkeypatch):
     monkeypatch.setattr(run_grid, "time_sample", lambda s, c: 1.0)
     run_grid.main(args + ["--chunk-size", "200"])
     assert json.loads((out / "grid_winner_best.json").read_text())["imputer"] is True
+
+
+def test_cap_combinations_keeps_anchor_and_hard_limit():
+    grid = {"depth": [2, 3, 4], "trees": [50, 100, 200], "features": [0.5, 1.0]}
+    keep = {"depth": 3, "trees": 100, "features": 0.5}
+    capped = grids.cap_combinations(grid, 4, keep)
+    assert grids.size(capped) == 4
+    combinations = grids.chunks(capped, 4)[0]
+    assert combinations[0] == keep
+    assert len({tuple(sorted(c.items())) for c in combinations}) == 4
+    assert capped == grids.cap_combinations(grid, 4, keep)
 
 
 def test_fit_to_budget_thins_low_priority_keeps_ends_and_tpot():

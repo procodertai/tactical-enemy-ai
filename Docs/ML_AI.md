@@ -64,7 +64,7 @@ TPOT resume: `run_tpot.py` writes `tpot_evaluated.csv` after every 2-generation 
 
 ## Export and in-game ML
 
-Export a trained exportable model (DecisionTree, RandomForest, ExtraTrees, XGBoost, LightGBM, at most a scaler before it) with:
+Export a trained tree model with at most a scaler before it. The exporter also accepts an action `XGBRanker` fitted with `rank:pairwise`.
 
 `python ML/export_trees.py --model <joblib> --prep <dir> --data Artifacts/ml-data --out Assets/TacticalGame/Resources/ML [--use-in-game true|false]`
 
@@ -95,6 +95,8 @@ Unity -batchmode -projectPath <repo> -executeMethod TacticalGame.Editor.MLTrialC
 ```
 
 Pass `-groups`, `-seed`, `-wallHours`, `-stepDt`, `-replicates`, `-situations` or `-stratum` as needed. Results go to `Artifacts/ml-checks/trials.txt`. Each line in `trials-progress.txt` reports a group's wall time and whether placement constraints were relaxed. `DeterminismBatch` replays each non-forced option twice and writes `determinism.txt`. It requires identical t0 cells and at least 95% agreement within the 1-point damage tolerance and on death. `StepResolutionBatch` compares the requested step with half that step and writes `step-resolution.txt`, with an 80% agreement threshold.
+
+Add `-muteGameAudio` to the Unity batch command to mute the Squad Tactics demo during action or strategy collection.
 
 Known limits: which options are available is decided by the squad play, not by the sampled situation, so Flank, TakeCover, Support and Reload are rare (about 2 options per group on average in the first 12-group runs); a guard that sees the player is alerted directly at setup instead of waiting for awareness to build.
 
