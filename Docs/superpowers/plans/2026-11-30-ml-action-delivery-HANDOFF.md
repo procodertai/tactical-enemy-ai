@@ -2,14 +2,14 @@
 
 Opened 29 November 2026, about 22:34 ICT. Delivery deadline 30 November at 18:00 ICT. This is the active delivery plan. The [previous handoff](2026-11-29-ml-data-v2-HANDOFF.md) records the training campaign. See [verification](../../VERIFICATION.md) for evidence and the [ML guide](../../ML_AI.md) for existing operator instructions.
 
-## Current state, 30 November 2026 at 05:57 ICT
+## Delivery complete, 30 November 2026 at 06:02 ICT
 
 The primary pilot finished on 29 November before an overnight agent usage limit paused delivery work. The user resumed delivery this morning. Utility remains the default and ML Action is experimental and selectable. Both baseline means were −186 and ML Action averaged −198.17. The matched difference was −12.17 against either baseline, with a diagnostic 95% interval [−50, +13.5]. All 18 runs and six seed triplets were valid. Fire-first made the same choices as Utility in the observed pilot. ML scored 197 options and produced 120 learned decisions, 77 multiple-option decisions, 11 choices different from Utility, and zero fallbacks. See the [per-seed results](../../VERIFICATION.md#squadtacticsdemo-ml-action-delivery-pilot). No further training or evaluation is planned for this delivery.
 
 - Primary evidence, local only: `Artifacts/ml-action-comparison/pilot-20261129T155501Z-17ddbe3f/` and `Logs/action-comparison-pilot-20261129T155457Z.log`. The measured harness wall time was 6.53 seconds. Its source fingerprint was `a4df76cd71dd117e27ed786b73b29a9d9e39e1a1e8f8ffb2efd88f0b83d4bea7`. The fingerprint covers selected source/settings files and omits DynamicsManager and the package lock. Use the matching Git source and settings alongside manifest hashes when reproducing.
 - Installed Resources check passed in `Logs/action-installed-smoke-20261129T155339Z.log` with run directory `Artifacts/ml-action-comparison/installed-20261129T155341Z-2041119b/`. It used ordinary physics, Utility Strategy, and no comparison selector. The player lost on a valid run with 30 learned decisions, 58 scored options, 26 multiple-option choices, two differences from Utility, and no fallbacks. Utility decision scenarios also passed in `Logs/action-utility-decisions-20261129T155333Z.log`.
 - Final repeatability smoke passed six of six runs and all three replay pairs. Strict parity passed all 505 rows with maximum error 2.384185791 × 10⁻⁷. The independent review found no blockers and checked the 1,201-frame traces for each replay pair. Local evidence is `Artifacts/ml-action-comparison/smoke-20261129T155400Z-e9f911fc/` and `Logs/action-comparison-final-smoke-20261129T155358Z.log`.
-- The final branch delivery includes authored results, rerun source/configuration, and the model and parity fixture plus Unity metadata. Generated raw evidence and logs remain local. The portable local evidence bundle is in `Artifacts/ml-action-delivery/`, with instructions in `README.md` and per-file hashes in `SHA256SUMS`. The reviewed portable archive is `Artifacts/ml-action-delivery.zip`. The final branch push remains pending.
+- The final branch delivery includes authored results, rerun source/configuration, and the model and parity fixture plus Unity metadata. Generated raw evidence and logs remain local. The portable local evidence bundle is in `Artifacts/ml-action-delivery/`, with instructions in `README.md` and per-file hashes in `SHA256SUMS`. The reviewed portable archive is `Artifacts/ml-action-delivery.zip`. Implementation commit `c5c97c3b97f1b5fc13c1235916934f639e9b5377` was pushed and verified on `origin/thien-ml`. This handoff update follows that implementation commit.
 
 ## Delivery scope
 
@@ -74,7 +74,7 @@ This `thien-ml` checkpoint records a compile-clean implementation with passing l
 - [x] Record the resulting default and report the observed outcome honestly in `Docs/VERIFICATION.md`. Document the demo entry point and rerun commands in `Docs/ML_AI.md`.
 - [x] Assemble and check the portable local evidence directory, including model inputs, frozen manifests, results, filtered logs, and rerun instructions.
 - [x] Verify the bundle archive and its per-file checksums. The ZIP is local at `Artifacts/ml-action-delivery.zip`.
-- [ ] Commit and push the final delivery to `origin/thien-ml` and verify the remote commit.
+- [x] Commit and push the implementation to `origin/thien-ml` and verify the remote commit.
 
 ## Schedule and ownership
 
