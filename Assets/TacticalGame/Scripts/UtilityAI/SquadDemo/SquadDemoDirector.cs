@@ -15,11 +15,18 @@ namespace TacticalGame
         string barrierStatus;
         float barrierStatusUntil;
         bool started, frozen, slow, manual;
+        PlayerBot bot;
         int selected;
         GUIStyle keys, status, badge;
         float scale;
 
+        // Set by the editor AI comparison (MLDataChecks) to run faster than real time; 1 otherwise.
+        public static float ForcedTimeScale = 1f;
+        public bool Manual => manual;
+        // BotRoundDriver adds the PlayerBot itself, so look it up instead of relying on ToggleBot having cached it.
+        public PlayerBot Bot { get { if (bot == null && GameSession.Instance != null && GameSession.Instance.player != null) GameSession.Instance.player.TryGetComponent(out bot); return bot; } }
         public IReadOnlyList<UtilityEnemyController> Guards => guards;
+        MLPolicy policy;
         public UtilityEnemyController SelectedGuard => selected >= 0 && selected < guards.Count ? guards[selected] : null;
         public CameraMode CameraMode { get; private set; } = CameraMode.Map;
         public ScriptedIntruder Intruder { get; private set; }
@@ -30,6 +37,8 @@ namespace TacticalGame
             var game = GameSession.Instance;
             if (game == null) return;
             game.DemoOwnsOverview = true;
+            if (BotRoundRunner.Active && GetComponent<BotRoundDriver>() == null) gameObject.AddComponent<BotRoundDriver>(); // once per scene load
+            if (MLTrialRunner.Active && GetComponent<MLTrialDriver>() == null) gameObject.AddComponent<MLTrialDriver>();
             if (hud == null)
             {
 #if UNITY_2022_2_OR_NEWER
@@ -47,7 +56,7 @@ namespace TacticalGame
             if (game.State != RoundState.Playing) return;
             HandleKeys();
             UpdatePointer();
-            float wanted = frozen ? 0f : slow ? .4f : 1f;
+            float wanted = frozen ? 0f : slow ? .4f : BotRoundRunner.Active ? BotRoundRunner.Plan.TimeScale : MLTrialRunner.Active ? 1f : ForcedTimeScale;
             if (!Mathf.Approximately(Time.timeScale, wanted)) Time.timeScale = wanted;
         }
 
@@ -73,6 +82,9 @@ namespace TacticalGame
             tactician.Initialize(guards);
             tactician.SetDifficulty((DemoDifficulty)Mathf.Clamp(PlayerPrefs.GetInt(DifficultyPreference, (int)DemoDifficulty.Medium), 0, 2));
             Tactician = tactician;
+            if (!TryGetComponent<MLDataLogger>(out _)) gameObject.AddComponent<MLDataLogger>(); // after Tactician: the logger reads it in Awake
+            if (!TryGetComponent<MLPolicy>(out policy)) policy = gameObject.AddComponent<MLPolicy>(); // after the logger: it shares the logger's cached values
+            if (!TryGetComponent<MLScoreboard>(out _)) gameObject.AddComponent<MLScoreboard>();
             var overlay = GetComponent<SquadTacticsOverlay>();
             if (overlay == null) overlay = gameObject.AddComponent<SquadTacticsOverlay>();
             overlay.tactician = tactician;
@@ -156,6 +168,12 @@ namespace TacticalGame
         void HandleKeys()
         {
             if (Input.GetKeyDown(KeyCode.V)) SetManualControl(!manual);
+            if (Input.GetKeyDown(KeyCode.K) && !Input.GetKey(KeyCode.LeftShift) && !Input.GetKey(KeyCode.RightShift)) ToggleBot();
+            if (Input.GetKeyDown(KeyCode.K) && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)))
+            {
+                if (BotRoundRunner.Active) BotRoundRunner.Stop();
+                else { var plan = BotRunPlan.Default; plan.BaseSeed = System.Environment.TickCount & 0x3fffffff; BotRoundRunner.Start(plan); GameSession.Instance.Restart(); } // the driver needs a fresh Briefing, so begin with round 0 now
+            }
             if (Input.GetKeyDown(KeyCode.N)) EmitNoise();
             if (Input.GetKeyDown(KeyCode.O)) ToggleRouteBarrier();
             if (Input.GetKeyDown(KeyCode.M))
@@ -184,6 +202,11 @@ namespace TacticalGame
                 if (Input.GetKey(KeyCode.U)) zoom += Time.unscaledDeltaTime * 6f;
                 if (Input.GetKey(KeyCode.J)) zoom -= Time.unscaledDeltaTime * 6f;
                 if (zoom != 0f) spectator.ZoomMap(zoom);
+            }
+            if (!BotRoundRunner.Active)
+            {
+                if (Input.GetKeyDown(KeyCode.I)) MLDataLogger.Mode = (MLAiMode)(((int)MLDataLogger.Mode + 1) % 3);
+                if (Input.GetKeyDown(KeyCode.Y)) MLDataLogger.Enabled = !MLDataLogger.Enabled;
             }
             if (Input.GetKeyDown(KeyCode.P)) frozen = !frozen;
             if (Input.GetKeyDown(KeyCode.L)) slow = !slow;
@@ -243,6 +266,22 @@ namespace TacticalGame
             barrierStatusUntil = Time.unscaledTime + 3f;
         }
 
+        public void ToggleBot()
+        {
+            var player = GameSession.Instance.player;
+            if (player == null) return;
+            if (bot != null && bot.enabled) { bot.enabled = false; return; }
+            if (!manual) SetManualControl(true);
+            if (!manual) return;
+            if (bot == null && !player.TryGetComponent(out bot)) bot = player.gameObject.AddComponent<PlayerBot>();
+            if (!bot.Configured)
+            {
+                var rng = new System.Random(System.Environment.TickCount);
+                bot.Configure(BotProfiles.Sample(BotProfiles.PickSkill(rng), rng), BotProfiles.PickGoal(rng), rng.Next());
+            }
+            bot.enabled = true;
+        }
+
         public void SetManualControl(bool value)
         {
             var player = GameSession.Instance.player;
@@ -251,6 +290,7 @@ namespace TacticalGame
             frozen = false;
             slow = false;
             if (!manual) Intruder.Stop();
+            if (!manual && bot != null) bot.enabled = false;
             Intruder.enabled = !manual;
             player.enabled = manual;
             player.health.invulnerable = !manual;
@@ -316,7 +356,10 @@ namespace TacticalGame
                 GUI.DrawTexture(new Rect(Screen.width * .5f - 2f, Screen.height * .5f - 2f, 4f, 4f), Texture2D.whiteTexture);
             }
             string hints = manual ? "V Watch" : "V Play";
+            hints += bot != null && bot.enabled ? $"   ·   K  Bot: {bot.Profile.Skill} / {bot.Goal}" : "   ·   K  Bot";
             hints += $"   ·   M Difficulty: {Tactician.Difficulty}";
+            string aiMode = MLDataLogger.Mode == MLAiMode.ML && policy != null && policy.ModelMissing ? "ML (" + (policy.ActionMissing && policy.StrategyMissing ? "action+strategy" : policy.ActionMissing ? "action" : "strategy") + " model missing → Utility AI)" : MLDataLogger.Mode.ToString();
+            hints += $"   ·   I AI: {aiMode}   ·   Y Log: {(MLDataLogger.Enabled ? "on" : "off")}";
             if (CameraMode == CameraMode.Map) hints += "   ·   Scroll or U / J Zoom";
             if (manual && game.player.rifle != null)
                 hints += $"   ·   Health {Mathf.CeilToInt(game.player.health.Current)}   ·   Ammo {game.player.rifle.Ammo}/{game.player.rifle.Reserve}   ·   R Reload";

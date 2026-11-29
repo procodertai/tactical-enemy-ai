@@ -39,3 +39,6 @@ AGENTS.md
 # Unity editor settings generated locally
 /ProjectSettings/PackageManagerSettings.asset
 /ProjectSettings/SceneTemplateSettings.json
+
+# Python bytecode (ML/ tooling)
+__pycache__/

@@ -20,9 +20,29 @@ namespace TacticalGame
         public float interactionDistance = 3.1f;
         public WorldInteractable Focus { get; private set; }
         public bool IsMoving { get; private set; }
-        public Vector3 AimDirection => GameSession.Instance != null && !GameSession.Instance.FirstPerson
+        public Vector3 AimDirection => !BotDriven && GameSession.Instance != null && !GameSession.Instance.FirstPerson
             ? externalAimDirection : viewCamera.transform.forward;
         internal Camera DemoMapCamera { get; set; }
+        public float Pitch => pitch;
+        bool botDriven;
+        // When true, a PlayerBot drives look/move/fire through ApplyControls, BotLook and Rifle; Update reads no Input.
+        public bool BotDriven
+        {
+            get => botDriven;
+            set
+            {
+                botDriven = value;
+                if (!value && rifle != null) rifle.BotAiming = false;
+            }
+        }
+
+        // Positive pitchDelta looks down (same sign as the transform's pitch).
+        public void BotLook(float yawDelta, float pitchDelta)
+        {
+            transform.Rotate(0f, yawDelta, 0f);
+            pitch = Mathf.Clamp(pitch + pitchDelta, -82f, 82f);
+            viewCamera.transform.localRotation = Quaternion.Euler(pitch - kickPitch, 0f, kickRoll);
+        }
 
         const int WorldRaycastMask = ~(1 << 2);
         CharacterController controller;
@@ -64,6 +84,15 @@ namespace TacticalGame
                 return;
             }
 
+            if (BotDriven)
+            {
+                float botRecovery = Mathf.Exp(-Time.deltaTime * 12f);
+                kickPitch *= botRecovery;
+                kickRoll *= botRecovery;
+                viewCamera.transform.localRotation = Quaternion.Euler(pitch - kickPitch, 0f, kickRoll);
+                return;
+            }
+
             if (game.allowDemoInvulnerability && Input.GetKeyDown(KeyCode.G))
                 health.invulnerable = !health.invulnerable;
 
@@ -97,12 +126,13 @@ namespace TacticalGame
             IsMoving = false;
             if (game == null || !game.CanControl) return;
 
-            var axes = game.FirstPerson ? transform : game.ActiveCamera.transform;
-            Vector3 forward = game.FirstPerson ? axes.forward : Vector3.ProjectOnPlane(axes.up, Vector3.up).normalized;
-            Vector3 right = game.FirstPerson ? axes.right : Vector3.ProjectOnPlane(axes.right, Vector3.up).normalized;
-            var movement = DemoMapCamera != null ? MovementDirection(move.x, move.y)
+            bool firstPerson = BotDriven || game.FirstPerson;
+            var axes = firstPerson ? transform : game.ActiveCamera.transform;
+            Vector3 forward = firstPerson ? axes.forward : Vector3.ProjectOnPlane(axes.up, Vector3.up).normalized;
+            Vector3 right = firstPerson ? axes.right : Vector3.ProjectOnPlane(axes.right, Vector3.up).normalized;
+            var movement = DemoMapCamera != null && !BotDriven ? MovementDirection(move.x, move.y)
                 : Vector3.ClampMagnitude(right * move.x + forward * move.y, 1f);
-            bool precisionAim = rifle.IsAiming && game.FirstPerson;
+            bool precisionAim = rifle.IsAiming && firstPerson;
             sprint &= !precisionAim;
             float speed = sprint ? sprintSpeed : walkSpeed;
             if (precisionAim) speed *= .65f;
@@ -120,7 +150,7 @@ namespace TacticalGame
                 if (stepClock <= 0f) { GameAudio.Instance.Footstep(); stepClock = sprint ? .28f : .43f; }
             }
 
-            if (game.FirstPerson) Focus = FindInteractable(viewCamera.transform.forward);
+            if (firstPerson) Focus = FindInteractable(viewCamera.transform.forward);
             else AimFromExternalView(game, pointer);
             if (Focus != null && interact) Focus.Interact(this);
             if (transform.position.y < -8f) health.TakeDamage(health.maximum);

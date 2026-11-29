@@ -14,6 +14,7 @@ namespace TacticalGame
         public int Ammo { get; private set; }
         public int Reserve { get; private set; }
         public int ShotsFired { get; private set; }
+        public float DamageDealt { get; private set; }
         public bool IsReloading { get; private set; }
         public bool Active => GameSession.Instance != null && GameSession.Instance.CanControl && health.IsAlive;
         Health health;
@@ -41,6 +42,9 @@ namespace TacticalGame
             Ammo += loaded; Reserve -= loaded; IsReloading = false;
         }
 
+        // Setup aid for ML trials: clamps to the magazine / non-negative reserve.
+        public void SetAmmo(int ammo, int reserve) { Ammo = Mathf.Clamp(ammo, 0, magazineSize); Reserve = Mathf.Max(0, reserve); }
+
         public bool TryReload()
         {
             if (!Active || IsReloading || Ammo >= magazineSize || Reserve <= 0) return false;
@@ -62,6 +66,7 @@ namespace TacticalGame
             Vector3 origin = transform.position + Vector3.up * 1.45f;
             var game = GameSession.Instance;
             game.ReportPlayerHitFrom(origin);
+            if (game.player.health.IsAlive) DamageDealt += damage;
             game.player.health.TakeDamage(damage);
             if (tracer != null)
             {

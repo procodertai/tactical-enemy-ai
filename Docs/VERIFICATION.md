@@ -14,6 +14,52 @@ Verified on 24 November 2026 with DepotNavigation merged into the integrated AI 
 
 Run **Tactical Game → Run gameplay smoke checks**, **Coordination → Run full coordination checks**, or **Utility AI → Check decision scenarios** in the editor to repeat those checks. The Windows build command is documented in [the running guide](RUNNING.md). The older Unity 2021 preview under `Builds/Compatibility2021` records the earlier foundation stage.
 
+## Player bot (28 November 2026)
+
+Unity 6000.6 is the only supported editor from this date; 2021.3 was dropped.
+
+Run:
+
+- `Tools/check-unity-compilation.sh` passes: all game and editor C# compiles against Unity 6000.6's managed DLLs.
+- An out-of-Unity console harness (a scratch project, not committed) passed the pure logic: tier profiles and sampling, aim, brain rules, the CSV row formatter and the tier/time-scale statistics (ordered tiers pass, swapped tiers fail with a message, an empty tier fails, matching 1x/4x means pass, shifted ones fail with "collect at 1x").
+
+Run on 29 November 2026 in Unity 6000.6.0f1 batch mode on macOS (`-batchmode -executeMethod ...`):
+
+- Tactical Game → Player Bot → Check bot logic: PASS (profiles, aim, brain).
+- Tactical Game → Player Bot → Run bot smoke check: PASS (`shots=32 moved=31.8 engaged=True engagements=4`, `Artifacts/bot-checks/smoke.txt`).
+- Tactical Game → Player Bot → Run round runner check: PASS.
+
+Not yet run:
+
+- Tactical Game → Player Bot → Run tier sanity check: not yet run. Whether the tiers come out ordered is unknown.
+- Tactical Game → Player Bot → Run time-scale check: not yet run. Whether 4x matches 1x is unknown.
+
+The new files also have no `.meta` files until Unity imports them. See [the player bot guide](PLAYER_BOT.md) for the checks and the sources behind the tier values.
+
+## ML data logging
+
+Run:
+
+- `bash Tools/check-unity-compilation.sh`: printed PASS on 28 November 2026 (compile check only; this run may predate other workers' last edits).
+- `uv run --python 3.12 --with-requirements ML/requirements.txt pytest ML/tests/test_convert_logs.py -q`: 18 passed. These tests use tiny hand-written CSVs and cover the Parquet round trip, dtypes, `round_key`, rejection of bad values (zero propensity, health above 1, binary 2, empty session, unknown action, negative damage, impossible label_swing, empty `forced`), unknown columns, duplicate rows, ignoring `*.old-*.csv`, `inf`/`nan` rejection, and that categories are the full fixed enum lists even when the data holds one value.
+
+Run in Unity 6000.6.0f1 batch mode on macOS, 29 November 2026:
+
+- Tactical Game → ML Data → Check logging logic: PASS (ml-explore, ml-csv, ml-stats).
+- Tactical Game → ML Data → Run logging smoke check: the first run FAILED ("actions file missing"). Root cause: `SquadDemoDirector.Bot` only knew a bot created by the K key, so in bot collection the logger kept waiting for the bot and never started a round (and `player_control` would never have read `bot`). Fixed by making `SquadDemoDirector.Bot` fall back to the player's `PlayerBot` component. Re-run: PASS (actions=566 rows, strategy=27 rows, explored share 0.204, label formula, window_complete, round ids {0,1}, no duplicates).
+
+Not yet run, in Unity or otherwise:
+
+- Real data collection is in progress (300 rounds at 4x, started 29 November 2026); no finished dataset exists yet.
+- Real game logs have never been produced, so `convert_logs.py` has only been tested against hand-written files. The enum names and column order are copied from the C# sources; a mismatch would show up as a validation error on the first real log.
+- The `difficulty` column in `rounds.csv` and the I/Y keys: not yet run.
+
+## ML training and search (28 November 2026)
+
+- `uv run --python 3.12 --with-requirements ML/requirements-train.txt pytest ML/tests -q`: 102 passed, 2 skipped (full suite, run after the final-review fixes). The evaluate tests use synthetic data, including a tiny prepare, TPOT `--smoke`, grid and evaluate chain. The numbers it produces are meaningless.
+- Colab runs (CPU and GPU notebooks, CU timing and ledger): not yet run (needs real logs). The notebooks are checked only for valid nbformat 4 JSON with no outputs.
+- Real training on game logs, the off-policy check on real data and the exported model in Unity: not yet run.
+
 ## Scripted Squad versus Chase Only comparison
 
 Run **Tactical Game → AI Evaluation → Run chase-only comparison** from Edit mode. This runs eight rounds using the west-first and east-first routes on both maps in both modes. Each round starts from a fresh scene. Matched runs use the same seed, weapon, perception settings, investigation speed, and round cap. The scripted player walks, interacts with both terminals, and attempts extraction.
@@ -26,3 +72,19 @@ Run **Tactical Game → AI Evaluation → Run chase-only comparison** from Edit 
 Repeated runs of the comparison produced these same outcomes. The west-first Rail Depot route was blocked in Squad mode. The harness records a blocked route when its player fails to make progress or reach an interaction for four simulation seconds. It counts a convergence episode when two guards start heading for the same A* endpoint.
 
 Open `Artifacts/Comparison/runs.csv` for per-round results and `Artifacts/Comparison/summary.csv` for totals and mean decision time. Decision time measures the CPU time spent scoring and selecting actions. Pathfinding and rendering run separately, and timings depend on the machine. The results describe scripted walking routes. Human playtesting is a separate part of the course evaluation.
+
+## ML export, in-game ML mode and comparison
+
+Ran: `bash Tools/check-unity-compilation.sh` (PASS); `pytest ML/tests/test_export.py` (32 passed, 2 skipped because ExtraTrees cannot train on NaN), which includes the C# parity harness via `Tools/run-ml-parity.sh` on synthetic models.
+
+Not run (all Unity runtime): `MLPolicy` in play, `MLTreeModel.FromJson` with `JsonUtility`, the Tactical Game → ML Data → Check model parity menu, the F8 scoreboard, the comparison runner (Run AI comparison) and the `MLStats` cases in `Check logging logic` (the paired bootstrap was not run outside Unity either; no dotnet here). Also not re-run since the changes: the gameplay smoke checks and the Utility AI decision scenarios. No real trained model has been exported, so no Utility AI versus ML result exists.
+
+## ML data v2 review checks (29 November 2026)
+
+- C# compilation passed against Unity 6000.6.0f1 after the ML action override change.
+- The Python 3.12 training test suite passed with 147 tests and 2 skips. All six notebooks parsed and their code cells compiled.
+- The 1/60 s determinism run with seed 1 at 15:50 ICT failed. Agreement was 15/16 (93.8%, threshold 95%), with four groups whose t0 features differed across replays. In group 2, one Hold replay took 75 more damage than the other. Forced groups are recorded once and excluded from replay coverage.
+- The repeat with seed 1 at 16:10 ICT passed after using scene-relative frame time for guard and squad timers during trials. Agreement was 16/16 and all 10 groups matched at t0 (`Logs/determinism-scene-clock.log`).
+- A subsequent 1/60 s smoke run with seed 2 wrote 18 rows across 12 groups, of which 9 were valid. Two of the five damaged-subject groups were forced, compared with zero of the seven full-health groups. Across all 12 groups, availability was Hold 12, Investigate 3, Fire 2, Reload 1, TakeCover 1, FallBack 1, Flank 0 and Support 0.
+- The earlier step-resolution check at 0.02 s versus 0.01 s failed with 6/9 agreement (66.7%, threshold 80%). After the timer fix, the 1/60 s versus 1/120 s comparison passed with 14/16 agreement (87.5%, threshold 80%). Both phases completed all ten groups. The Unity logging logic checks also passed (`Logs/task8-logic.log`).
+- The full tier and time-scale suites remain unverified.

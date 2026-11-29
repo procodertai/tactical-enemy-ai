@@ -21,6 +21,20 @@ namespace TacticalGame
         public float Held { get; private set; }
         public DemoDifficulty Difficulty { get; private set; } = DemoDifficulty.Medium;
         public IReadOnlyList<string> Log => log;
+        public float ExploreRate { get; set; }
+        public System.Random ExploreRng { get; set; }
+        public SquadSnapshot LastSnapshot { get; private set; }
+        public SquadPlay UtilityPlay { get; private set; }
+        public SquadPlay? PreviousPlay { get; private set; }
+        public bool PlayExplored { get; private set; }
+        public float PlayPropensity { get; private set; } = 1f;
+        public bool FirstThink => firstThink;
+        // Replaces play scores after Evaluate and before Select (null = unchanged). It gets a copy; a throw falls back to the original scores.
+        public System.Func<PlayScore[], PlayScore[]> ScoreOverride { get; set; }
+        // Hysteresis in the override's score units; used instead of SquadTactics.SwitchMargin while set by the override.
+        public float? SwitchMarginOverride { get; set; }
+        bool overrideWarned;
+        public event System.Action PlayDecided;
 
         readonly List<string> log = new List<string>();
         MemberSnapshot[] snapshots;
@@ -28,7 +42,7 @@ namespace TacticalGame
         Vector3?[] failedDestinations;
         float[] failedUntil;
         float thinkAt, pointsAt, stepSince, rebuildAt;
-        bool wasKnown;
+        bool wasKnown, firstThink = true;
         int nextMover, patrolSector;
         Vector3 approachOrigin;
         Vector3 sampledTarget;
@@ -41,6 +55,8 @@ namespace TacticalGame
             failedDestinations = new Vector3?[Members.Length];
             failedUntil = new float[Members.Length];
             Orders = new MemberOrder[Members.Length];
+            firstThink = true;
+            stepSince = MLTrialRunner.GameplayTime;
             foreach (var member in Members) approachOrigin += member.transform.position;
             if (Members.Length > 0) approachOrigin /= Members.Length;
             SetDifficulty(Difficulty);
@@ -65,8 +81,8 @@ namespace TacticalGame
             var game = GameSession.Instance;
             if (snapshots == null || game == null || !game.CanControl || Time.deltaTime <= 0f) return;
             Held += Time.deltaTime;
-            if (Time.time < thinkAt) return;
-            thinkAt = Time.time + (Difficulty == DemoDifficulty.Hard ? .15f : Difficulty == DemoDifficulty.Easy ? .35f : ThinkInterval);
+            if (MLTrialRunner.GameplayTime < thinkAt) return;
+            thinkAt = MLTrialRunner.GameplayTime + (Difficulty == DemoDifficulty.Hard ? .15f : Difficulty == DemoDifficulty.Easy ? .35f : ThinkInterval);
             Think();
         }
 
@@ -94,7 +110,7 @@ namespace TacticalGame
                     if (member.DemoBlocked && member.DemoDestination.HasValue)
                     {
                         failedDestinations[i] = member.DemoDestination;
-                        failedUntil[i] = Time.time + 4f;
+                        failedUntil[i] = MLTrialRunner.GameplayTime + 4f;
                         blocked = true;
                     }
                 }
@@ -131,18 +147,18 @@ namespace TacticalGame
 
             if (blocked)
             {
-                if (Time.time >= rebuildAt)
+                if (MLTrialRunner.GameplayTime >= rebuildAt)
                 {
-                    rebuildAt = Time.time + .5f;
+                    rebuildAt = MLTrialRunner.GameplayTime + .5f;
                     AStarPathfinder.Instance?.grid?.Build();
                 }
                 pointsAt = 0f;
                 AddLog("Route blocked — checking for a detour");
             }
-            if (KnowsTarget && (Time.time >= pointsAt || changedContact ||
+            if (KnowsTarget && (MLTrialRunner.GameplayTime >= pointsAt || changedContact ||
                 UtilityEnemyController.FlatDistance(sampledTarget, SharedTarget) >= 2f))
             {
-                pointsAt = Time.time + (Difficulty == DemoDifficulty.Hard ? .45f : PointInterval);
+                pointsAt = MLTrialRunner.GameplayTime + (Difficulty == DemoDifficulty.Hard ? .45f : PointInterval);
                 sampledTarget = SharedTarget;
                 FindPoints();
             }
@@ -153,10 +169,10 @@ namespace TacticalGame
                 for (int i = 0; i < Orders.Length; i++)
                 {
                     if (Orders[i].Role != TacticRole.Mover) continue;
-                    if (Members[i].DemoArrived || Members[i].DemoBlocked || Time.time - stepSince >= 3.5f)
+                    if (Members[i].DemoArrived || Members[i].DemoBlocked || MLTrialRunner.GameplayTime - stepSince >= 3.5f)
                     {
                         nextMover = (i + 1) % Members.Length;
-                        stepSince = Time.time;
+                        stepSince = MLTrialRunner.GameplayTime;
                         AddLog("Next guard takes the lead");
                     }
                     else if (Orders[i].HasPoint && !changedContact)
@@ -168,12 +184,49 @@ namespace TacticalGame
             PlayScores = SquadTactics.Evaluate(snapshot);
             float minHold = Difficulty == DemoDifficulty.Hard ? .45f : Difficulty == DemoDifficulty.Easy ? 1.6f : SquadTactics.MinHold;
             var chosen = SquadTactics.Select(PlayScores, CurrentPlay, Held, minHold);
-            if (chosen != CurrentPlay)
+            UtilityPlay = chosen;
+            LastSnapshot = snapshot;
+            SwitchMarginOverride = null;
+            if (ScoreOverride != null && chosen != SquadPlay.CoveredRetreat) // the retreat interrupt stays the Utility AI's
+            {
+                try
+                {
+                    var replaced = ScoreOverride((PlayScore[])PlayScores.Clone());
+                    if (replaced != null && replaced.Length == PlayScores.Length)
+                    {
+                        PlayScores = replaced;
+                        chosen = SquadTactics.Select(PlayScores, CurrentPlay, Held, minHold, SwitchMarginOverride ?? SquadTactics.SwitchMargin);
+                    }
+                }
+                catch (System.Exception e)
+                {
+                    if (!overrideWarned) { overrideWarned = true; Debug.LogWarning("Play score override failed, using Utility AI scores: " + e.Message); }
+                }
+            }
+            bool changed = chosen != CurrentPlay;
+            PlayExplored = false;
+            PlayPropensity = 1f;
+            if (changed && !firstThink && ExploreRate > 0f && ExploreRng != null)
+            {
+                var mask = new bool[System.Enum.GetValues(typeof(SquadPlay)).Length];
+                foreach (var score in PlayScores) mask[(int)score.Play] = score.Available && score.Play != CurrentPlay;
+                var pick = MLExplore.Choose(mask, (int)chosen, ExploreRng, ExploreRate);
+                chosen = (SquadPlay)pick.Index;
+                PlayExplored = pick.Explored;
+                PlayPropensity = pick.Propensity;
+            }
+            if (changed)
             {
                 AddLog("PLAN — " + PlayName(chosen));
+                PreviousPlay = firstThink ? (SquadPlay?)null : CurrentPlay;
                 CurrentPlay = chosen;
                 Held = 0f;
-                stepSince = Time.time;
+                stepSince = MLTrialRunner.GameplayTime;
+            }
+            if (changed || firstThink)
+            {
+                firstThink = false;
+                PlayDecided?.Invoke();
             }
             var orders = SquadTactics.Assign(CurrentPlay, snapshot);
             for (int i = 0; i < Members.Length; i++)
@@ -209,11 +262,11 @@ namespace TacticalGame
             for (int i = 0; i < Orders.Length; i++)
             {
                 if (CurrentPlay != SquadPlay.Freestyle || Orders[i].Role != TacticRole.Scout) continue;
-                if (!Members[i].Alive || Members[i].DemoArrived || Members[i].DemoBlocked || Time.time - stepSince > 9f)
+                if (!Members[i].Alive || Members[i].DemoArrived || Members[i].DemoBlocked || MLTrialRunner.GameplayTime - stepSince > 9f)
                 {
                     nextMover = (i + 1) % Members.Length;
                     patrolSector++;
-                    stepSince = Time.time;
+                    stepSince = MLTrialRunner.GameplayTime;
                     AddLog("Scout rotates to the next sector");
                 }
             }
@@ -236,7 +289,7 @@ namespace TacticalGame
                     if (route == null || route.Count == 0) continue;
                     var end = route[route.Count - 1];
                     if (UtilityEnemyController.FlatDistance(snapshots[i].Position, end) < 2f ||
-                        Time.time < failedUntil[i] && IsFailedGoal(failedDestinations[i], end)) continue;
+                        MLTrialRunner.GameplayTime < failedUntil[i] && IsFailedGoal(failedDestinations[i], end)) continue;
                     snapshots[i].Patrol = end;
                     break;
                 }
@@ -257,7 +310,7 @@ namespace TacticalGame
                 if (!member.Alive) continue;
                 var guard = Members[i];
                 Vector3 from = member.Position;
-                Vector3? failed = Time.time < failedUntil[i] ? failedDestinations[i] : null;
+                Vector3? failed = MLTrialRunner.GameplayTime < failedUntil[i] ? failedDestinations[i] : null;
                 bool Allowed(TacticalMarker marker) => !IsFailedGoal(failed, marker.Position) &&
                     (marker.kind != MarkerKind.Flank || UtilityEnemyController.FlatDistance(from, marker.Position) > 1.1f ||
                         guard.Role == TacticRole.Flanker && guard.DemoArrived && snapshots[i].HasClearShot);
