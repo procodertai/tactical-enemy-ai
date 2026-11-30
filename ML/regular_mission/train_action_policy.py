@@ -222,10 +222,10 @@ def parity_document(document, model, features, test):
     return {"featureNames": document["featureName"], "columns": columns, "rows": rows}, max_error
 
 
-def write_json(path, obj, indent=None):
+def write_json(path, obj, indent=None, newline="\n"):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, allow_nan=False, indent=indent, separators=None if indent else (",", ":")) + "\n",
-                    encoding="utf-8")
+                    encoding="utf-8", newline=newline)
 
 
 def main():
@@ -251,8 +251,9 @@ def main():
                 for name, (row, est) in family_comparison.items()}
     document = model_document(model, features, selection, hashes, train_masks)
     parity, export_error = parity_document(document, model, features, pd.concat([train, validation, test]))
-    write_json(args.output / "mission_action_model.json", document)
-    write_json(args.output / "mission_action_parity.json", parity)
+    # Preserve the validated Resource bytes and their hashes across operating systems.
+    write_json(args.output / "mission_action_model.json", document, newline="\r\n")
+    write_json(args.output / "mission_action_parity.json", parity, newline="\r\n")
     write_json(args.report, {
         "dataset_hashes": hashes,
         "train_groups": train.group_id.nunique(),

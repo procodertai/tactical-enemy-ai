@@ -1,0 +1,2 @@
+Assets/TacticalGame/Resources/ML/mission_action_model.json -text whitespace=cr-at-eol
+Assets/TacticalGame/Resources/ML/mission_action_parity.json -text whitespace=cr-at-eol
