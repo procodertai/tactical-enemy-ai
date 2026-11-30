@@ -35,3 +35,11 @@ The next implementation task is a shooting opponent with recovery when a route i
 ## Existing comparison check
 
 The original chase-only versus Squad tool completed all eight runs across Substation and Rail Depot with the shared route helper. The aggregate extraction counts matched the archived run (four Chase Only and three Squad). The stalled route and Squad convergence counts differed. Compare against fresh repeated runs on `main` before treating these metrics as a regression signal. The new CSVs and the prior reports are saved under `Artifacts/guard-rl/regression-20261130-215813` on the training machine.
+
+## Independent guard and player jobs
+
+- Reused the combat player bot from the earlier ML branch. Added temporary cooldowns for blocked objectives so they can be retried. Guard trainers can select this opponent with `--opponent bot`. The older walking opponent remains available for reproducing earlier results.
+- Added `--agent player` with a separate action mask and reward. Player jobs face the original Utility squad. See the [training guide](TRAINING.md) for Windows and Apple Silicon commands.
+- Compiled against Unity 6000.6.0f1 and trained both roles for 1,024 decisions on Windows. The combat-opponent guard run offered 380 policy choices and the player run offered 1,014. Both produced a final `ppo.zip` and were reloaded in a three-case paired evaluation.
+- In the player check, PPO and the rule-based bot each extracted in all three cases. Masked random extracted in none. The PPO pilot rushed objectives without firing in those cases. In the guard check, Utility, PPO, and masked random each allowed two extractions, and the third case reached the time limit. These small runs verify the two training and evaluation paths.
+- Run folders on the verification machine are `Artifacts/guard-rl/train-player-20261130T153600752498Z`, `train-guard-20261130T153633249049Z`, `eval-player-20261130T153755471728Z`, and `eval-guard-20261130T153816234811Z` under the same root. Mac validation and joint training remain project tasks.

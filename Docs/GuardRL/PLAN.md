@@ -15,7 +15,7 @@ The initial experiment uses Substation. Reserve Rail Depot for final transfer ev
 ## 2. Build a varied training curriculum
 
 - Keep the two authored objective routes for integration checks and an initial checkpoint.
-- Add a seeded opponent that uses normal player controls and can return fire. The PlayerBot in commit `09318f7` is a starting point. Port or adapt its controller and read the dependencies against `main` before reuse. Verify its navigation, perception, reload, and ability to finish the mission.
+- Calibrate the seeded combat PlayerBot, which uses the normal player controls and can return fire. Check its navigation, perception, reload, and ability to finish the mission.
 - Give the opponent several distinct play styles. Include players who rush objectives, retreat after losing health, play slowly, and actively seek engagements. Vary terminal order, route, reaction time, accuracy, and controlled guard. Preserve legal spawn locations and game rules.
 - Build a scenario manifest before tuning. Use disjoint Substation scenarios for training and development, plus a final Substation test set and a Rail Depot transfer set. Different RNG seeds for the same fixed route are repeats. Hold out actual behaviors and route combinations.
 - Inspect episode failures. Track opponent stalls and harness errors separately from player defeat and mission timeout. Report exclusions with the reason and corresponding seed, and apply the same criteria to all policies.
@@ -26,6 +26,7 @@ The initial experiment uses Substation. Reserve Rail Depot for final transfer ev
 - Use the same legality mask for learning, evaluation, and eventual inference. Keep clear-shot, squad-role, and claim checks in Unity.
 - Run a small training job and inspect action use, cumulative return, player outcomes, and checkpoint changes. Check for passive waiting, repeated reloads, guards abandoning jobs, and rewards earned primarily through teammates. Compare to both Utility and masked random.
 - When learning stalls, identify which observation and action opportunities are missing before changing hyperparameters. Test one reward or observation change at a time. Possible experiments include stricter credit for damage caused by the selected guard, removing damage shaping, and adding recent action or observation history. Never expose the true player position when the guard has no current legal source.
+- Train the player separately against Utility guards and keep both independent checkpoints. In a follow-up experiment, warm-start the two policies in a joint training loop and compare both sides against fixed opponents. See the [training guide](TRAINING.md) for the independent jobs.
 - Once the curriculum gives the agent meaningful choices, budget up to roughly 500,000 decisions per training run across at least three seeds, with periodic checkpoints. Use development results to select the training budget and checkpoint. Record actual steps per second to budget additional runs.
 
 ## 4. Compare Utility AI with the frozen RL policy

@@ -14,7 +14,7 @@ namespace TacticalGame.Editor
     public static class GuardRlRunner
     {
         const float FrameStep = 1f / 60f;
-        const int Protocol = 1;
+        const int Protocol = 2;
         static TcpClient socket;
         static StreamReader reader;
         static StreamWriter writer;
@@ -23,10 +23,11 @@ namespace TacticalGame.Editor
         static ScriptedMissionRoute route;
         static Command nextReset;
         static string map;
-        static int horizon, firstFrame, lastFrame, lastObjectives;
+        static int horizon, firstFrame, lastFrame, lastObjectives, lastGuardsDown;
         static float lastPlayerHealth, lastGuardHealth;
         static float[] lastObservation;
         static bool waiting, finished, optionsChanged, previousReloadEnabled;
+        static bool trainPlayer, useCombatBot;
         static EnterPlayModeOptions previousOptions;
 
         [Serializable]
@@ -41,7 +42,7 @@ namespace TacticalGame.Editor
         {
             public int protocol = Protocol;
             public string kind, outcome, guard;
-            public int mask, frames, objectives;
+            public int mask, frames, objectives, guardsDown, shotsFired;
             public float[] observation;
             public float reward, playerHealth, guardHealth;
         }
@@ -53,6 +54,8 @@ namespace TacticalGame.Editor
             {
                 map = Arg("-guardRlMap");
                 if (map != "Substation" && map != "RailDepot") throw new ArgumentException("Unknown mission " + map);
+                trainPlayer = Arg("-guardRlAgent") == "player";
+                useCombatBot = trainPlayer || Arg("-guardRlOpponent") == "bot";
                 horizon = int.Parse(Arg("-guardRlSeconds"));
                 if (horizon < 1 || horizon > 360) throw new ArgumentOutOfRangeException(nameof(horizon));
                 socket = new TcpClient(AddressFamily.InterNetwork) { NoDelay = true, ReceiveTimeout = 120000, SendTimeout = 120000 };
@@ -103,7 +106,7 @@ namespace TacticalGame.Editor
                 else if (game.State == RoundState.Lost) EndEpisode(game.Remaining <= 0f ? "MissionTimeout" : "PlayerDefeated");
                 else if (game.State != RoundState.Playing) throw new InvalidOperationException("The training mission stopped playing.");
                 else if (Time.frameCount - firstFrame >= horizon * 60) EndEpisode("Horizon");
-                else if (!route.Walk()) EndEpisode("RouteBlocked");
+                else if (route != null && !route.Walk()) EndEpisode("RouteBlocked");
             }
             catch (Exception error) { Exit(error); }
         }
@@ -119,15 +122,32 @@ namespace TacticalGame.Editor
             Application.targetFrameRate = -1;
             UnityEngine.Random.InitState(nextReset.seed);
             game.SetAiMode(GuardAiMode.Squad);
-            game.player.enabled = false;
-            route = new ScriptedMissionRoute(game, (nextReset.seed & 1) != 0);
-            guard = game.targets[nextReset.guard % game.targets.Length];
-            var controller = guard.GetComponent<UtilityEnemyController>();
-            if (controller == null || !controller.enabled) throw new InvalidOperationException("Missing Utility controller.");
-            controller.TrainingPolicy = Select;
+            if (useCombatBot)
+            {
+                var random = new System.Random(nextReset.seed);
+                var skill = BotProfiles.PickSkill(random);
+                var goal = !trainPlayer && nextReset.seed % 4 == 0 ? BotGoal.Hunt : BotGoal.Objective;
+                var bot = game.player.gameObject.AddComponent<PlayerBot>();
+                bot.Configure(BotProfiles.Sample(skill, random), goal, nextReset.seed);
+                if (trainPlayer) bot.TrainingPolicy = SelectPlayer;
+            }
+            else
+            {
+                game.player.enabled = false;
+                route = new ScriptedMissionRoute(game, (nextReset.seed & 1) != 0);
+            }
+
+            if (!trainPlayer)
+            {
+                guard = game.targets[nextReset.guard % game.targets.Length];
+                var controller = guard.GetComponent<UtilityEnemyController>();
+                if (controller == null || !controller.enabled) throw new InvalidOperationException("Missing Utility controller.");
+                controller.TrainingPolicy = Select;
+            }
             lastPlayerHealth = game.player.health.Current;
-            lastGuardHealth = guard.health.Current;
+            lastGuardHealth = GuardHealth();
             lastObjectives = game.Completed;
+            lastGuardsDown = game.TargetsDown;
             lastObservation = null;
             firstFrame = Time.frameCount;
             waiting = false;
@@ -137,27 +157,50 @@ namespace TacticalGame.Editor
         static EnemyAction? Select(UtilityInputs input, int mask, float age, bool shared)
         {
             if (waiting || finished) return null;
+            int action = Exchange(Observe(input, mask, age, shared), mask, 8);
+            return action < 0 ? (EnemyAction?)null : (EnemyAction)action;
+        }
+
+        static BotIntent? SelectPlayer(BotSenses x)
+        {
+            if (waiting || finished) return null;
+            int mask = 1 << (int)BotIntent.Advance;
+            if (x.SeesGuard && x.Ammo > 0 && !x.IsReloading) mask |= 1 << (int)BotIntent.Engage;
+            if (x.IsReloading || (x.Ammo < x.Magazine && x.Reserve > 0)) mask |= 1 << (int)BotIntent.Reload;
+            if (x.CoverAvailable) mask |= 1 << (int)BotIntent.TakeCover;
+            if (x.HasMemory) mask |= 1 << (int)BotIntent.Search;
+            float[] observation = {
+                Mathf.Clamp01(x.Health01), Mathf.Clamp01(x.Ammo / (float)Mathf.Max(1, x.Magazine)),
+                Mathf.Clamp01(x.Reserve / (5f * Mathf.Max(1, x.Magazine))), Flag(x.SeesGuard),
+                Flag(x.HasMemory), Flag(x.IsReloading), Flag(x.CoverAvailable), Flag(x.InCover), Flag(x.UnderFire),
+                x.HasMemory ? Mathf.Clamp01(x.MemoryAge / 10f) : 1f,
+                game.Completed / (float)Mathf.Max(1, game.objectives.Length),
+                Mathf.Clamp01(game.Remaining / game.roundSeconds), 0f, 0f, 0f, 0f, 0f
+            };
+            for (int i = 0; i < 5; i++) observation[12 + i] = Flag((mask & (1 << i)) != 0);
+            int action = Exchange(observation, mask, 5);
+            return action < 0 ? (BotIntent?)null : (BotIntent)action;
+        }
+
+        static string GuardId => guard != null ? guard.EnemyId : "";
+
+        static int Exchange(float[] observation, int mask, int actionCount)
+        {
             try
             {
-                if (lastObservation == null)
-                {
-                    lastObservation = Observe(input, mask, age, shared);
-                    Send(new Message { kind = "reset", observation = lastObservation, mask = mask, guard = guard.EnemyId });
-                }
-                else
-                {
-                    lastObservation = Observe(input, mask, age, shared);
-                    Send(Transition(mask, ""));
-                }
+                bool reset = lastObservation == null;
+                lastObservation = observation;
+                Send(reset ? new Message { kind = "reset", observation = observation, mask = mask, guard = GuardId }
+                    : Transition(mask, ""));
                 var command = Read();
-                if (command.command == "close") { Exit(null); return null; }
+                if (command.command == "close") { Exit(null); return -1; }
                 if (command.command != "step") throw new InvalidDataException("Expected step.");
-                if (command.action == -1) return null; // Baseline uses the original Utility result.
-                if ((uint)command.action >= 8u || (mask & (1 << command.action)) == 0)
+                if (command.action == -1) return -1;
+                if ((uint)command.action >= (uint)actionCount || (mask & (1 << command.action)) == 0)
                     throw new InvalidDataException("Invalid action " + command.action + " for mask " + mask);
-                return (EnemyAction)command.action;
+                return command.action;
             }
-            catch (Exception error) { Exit(error); return null; }
+            catch (Exception error) { Exit(error); return -1; }
         }
 
         static float Flag(bool value) => value ? 1f : 0f;
@@ -182,22 +225,42 @@ namespace TacticalGame.Editor
 
         static Message Transition(int mask, string outcome)
         {
-            float hp = game.player.health.Current, ownHp = guard.health.Current;
+            float hp = game.player.health.Current, guardHp = GuardHealth();
             int objectives = game.Completed;
-            float reward = (lastPlayerHealth - hp) / game.player.health.maximum
-                - .5f * (lastGuardHealth - ownHp) / guard.health.maximum
-                - .1f * (objectives - lastObjectives);
-            if (outcome == "PlayerDefeated") reward += 1f;
-            else if (outcome == "Extracted") reward -= 1f;
+            int guardsDown = game.TargetsDown;
+            float playerLoss = (lastPlayerHealth - hp) / game.player.health.maximum;
+            int objectiveGain = objectives - lastObjectives;
+            float reward;
+            if (trainPlayer)
+            {
+                reward = -.75f * playerLoss + .35f * objectiveGain + .1f * (guardsDown - lastGuardsDown) - .002f;
+                if (outcome == "Extracted") reward += 1f;
+                else if (outcome == "PlayerDefeated") reward -= 1f;
+            }
+            else
+            {
+                reward = playerLoss - .5f * (lastGuardHealth - guardHp) / guard.health.maximum - .1f * objectiveGain;
+                if (outcome == "PlayerDefeated") reward += 1f;
+                else if (outcome == "Extracted") reward -= 1f;
+            }
             lastPlayerHealth = hp;
-            lastGuardHealth = ownHp;
+            lastGuardHealth = guardHp;
             lastObjectives = objectives;
+            lastGuardsDown = guardsDown;
             return new Message
             {
                 kind = "step", observation = lastObservation, mask = mask, outcome = outcome, reward = reward,
-                frames = Time.frameCount - firstFrame, guard = guard.EnemyId, playerHealth = hp,
-                guardHealth = ownHp, objectives = objectives
+                frames = Time.frameCount - firstFrame, guard = GuardId, playerHealth = hp,
+                guardHealth = guardHp, objectives = objectives, guardsDown = guardsDown, shotsFired = game.ShotsFired
             };
+        }
+
+        static float GuardHealth()
+        {
+            if (guard != null) return guard.health.Current;
+            float sum = 0f;
+            foreach (var member in game.targets) sum += member.health.Current;
+            return sum / game.targets.Length;
         }
 
         static void EndEpisode(string outcome)

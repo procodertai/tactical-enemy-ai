@@ -1,4 +1,4 @@
-# Install the CPU PyTorch wheel first. See Docs/GuardRL/HANDOFF.md.
+# On Windows, install the CPU PyTorch wheel first. See Docs/GuardRL/TRAINING.md.
 torch==2.7.1
 gymnasium==1.2.3
 stable-baselines3==2.7.1

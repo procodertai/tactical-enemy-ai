@@ -19,6 +19,7 @@ namespace TacticalGame
         public int Reserve { get; private set; }
         public bool IsReloading { get; private set; }
         public bool IsAiming { get; private set; }
+        public bool BotAiming { get; set; }
         public float ReloadProgress => IsReloading ? 1f - reloadLeft / reloadSeconds : 0f;
 
         float nextShot;
@@ -62,8 +63,10 @@ namespace TacticalGame
                     GameAudio.Instance.PlayCue(430f, .07f);
                 }
             }
-            IsAiming = game.CanControl && game.FirstPerson && Input.GetMouseButton(1) && !IsReloading;
-            if (game.CanControl)
+            bool botDriven = player.BotDriven;
+            IsAiming = botDriven ? game.CanControl && BotAiming && !IsReloading
+                : game.CanControl && game.FirstPerson && Input.GetMouseButton(1) && !IsReloading;
+            if (game.CanControl && !botDriven)
             {
                 if (Input.GetKeyDown(KeyCode.R)) TryReload();
                 if (Input.GetMouseButton(0)) TryFire();

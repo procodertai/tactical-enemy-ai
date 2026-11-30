@@ -1,6 +1,6 @@
 # Guard RL handoff
 
-Start on `codex/guard-rl`, based on `main` at `57fc9a5`. See the [project plan](PLAN.md) for the experiments and the demo criteria. See the [work log](WORK_LOG.md) for the latest verified state.
+Start on `codex/guard-rl`, based on `main` at `57fc9a5`. See the [training guide](TRAINING.md) for guard and player commands on macOS and Windows, the [project plan](PLAN.md) for the demo criteria, and the [work log](WORK_LOG.md) for verified runs.
 
 ## Reproduce on Windows
 
@@ -23,7 +23,7 @@ The launcher prints a unique run directory under `Artifacts/guard-rl`. Copy the 
 & $guardRlPython ML/guard_rl/run.py eval --unity $guardRlUnity --model $guardRlModel --pairs 6 --seed 1000100
 ```
 
-Use `--map RailDepot` for the final transfer check after freezing checkpoint selection. Training episode seeds are drawn below 1,000,000. Evaluation seeds start at 1,000,000. The current opponent walks two objective routes and takes damage. It cannot shoot back or trigger sprint and rifle noise. Initial results therefore measure learning on that restricted opponent.
+Use `--map RailDepot` for the final transfer check after freezing checkpoint selection. Training episode seeds are drawn below 1,000,000. Evaluation seeds start at 1,000,000. The commands in this section reproduce the initial pilot with the older walking opponent. For new guard runs, use `--opponent bot` consistently in training and evaluation.
 
 ## How the starter works
 
@@ -31,7 +31,7 @@ The [Unity runner](../../Assets/TacticalGame/Editor/GuardRlRunner.cs) loads the 
 
 Python chooses among action IDs `0 Reload`, `1 Fire`, `2 Hold`, `3 Investigate`, `4 TakeCover`, `5 Flank`, `6 FallBack`, and `7 Support`. The controller applies Utility's availability gates, required actions, and minimum action commitment. Hold is the fallback when no scored action is available. The Utility comparison uses its original action choice.
 
-Protocol version 1 uses the following 28 features.
+The guard policy uses the following 28 features.
 
 | Indices | Features |
 | --- | --- |
@@ -44,6 +44,12 @@ Protocol version 1 uses the following 28 features.
 All fields are clamped to `[0, 1]`. Distance is `1` if target knowledge is absent. Distance and age come from perception or the accepted sighting report. Player health and mission outcome are used to calculate the training reward. The policy does not receive them as observations.
 
 The initial reward is normalized player HP lost, minus half normalized selected-guard HP lost and 0.1 per terminal completed by the player. Player defeat adds 1 and extraction subtracts 1. A mission timeout ends the episode. A harness horizon or blocked scripted path truncates it. The reward includes player damage caused by the whole squad, so the team should test credit attribution with the broader curriculum.
+
+## Player policy
+
+Protocol version 2 adds the player role and keeps the original guard checkpoint layout. Player actions are `0 Advance`, `1 Engage`, `2 Reload`, `3 TakeCover`, and `4 Search`. The observed features are health, magazine and reserve fractions, whether a guard is visible, whether the player has guard memory, whether it is reloading, whether cover is available, whether it is in cover, whether it recently took fire, normalized memory age, terminal progress, time remaining, and five action-mask bits in action order.
+
+The player reward adds 0.35 per terminal, 0.1 per guard defeated, and 1 for extraction. It subtracts 0.75 times normalized health lost, 0.002 per step, and 1 on defeat. The player bot handles navigation, aim, and route retries. Guard health in player-run CSVs is the mean across all guards.
 
 ## What to share
 

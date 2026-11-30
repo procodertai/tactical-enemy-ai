@@ -19,22 +19,27 @@ from stable_baselines3.common.callbacks import CheckpointCallback
 
 
 ROOT = Path(__file__).resolve().parents[2]
-ACTIONS = ("Reload", "Fire", "Hold", "Investigate", "TakeCover", "Flank", "FallBack", "Support")
-FEATURES = 28
-PROTOCOL = 1
+ACTIONS = {
+    "guard": ("Reload", "Fire", "Hold", "Investigate", "TakeCover", "Flank", "FallBack", "Support"),
+    "player": ("Advance", "Engage", "Reload", "TakeCover", "Search"),
+}
+FEATURES = {"guard": 28, "player": 17}
+PROTOCOL = 2
 MAPS = ("Substation", "RailDepot")
 EVAL_SEED_START = 1_000_000
 
 
 class UnityMission(gym.Env):
     def __init__(self, args, output):
-        self.observation_space = gym.spaces.Box(0, 1, shape=(FEATURES,), dtype=np.float32)
-        self.action_space = gym.spaces.Discrete(len(ACTIONS))
+        feature_count = FEATURES[args.agent]
+        self.action_count = len(ACTIONS[args.agent])
+        self.observation_space = gym.spaces.Box(0, 1, shape=(feature_count,), dtype=np.float32)
+        self.action_space = gym.spaces.Discrete(self.action_count)
         self.output = output
         self.log = output / "unity.log"
         self.conn = self.reader = self.process = None
         self.episode_index = self.steps = self.choice_steps = 0
-        self.actions = np.zeros(len(ACTIONS), dtype=np.int64)
+        self.actions = np.zeros(self.action_count, dtype=np.int64)
         self.active = False
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
@@ -47,6 +52,7 @@ class UnityMission(gym.Env):
                         "-projectPath", str(ROOT),
                         "-executeMethod", "TacticalGame.Editor.GuardRlRunner.RunBatch",
                         "-guardRlPort", str(server.getsockname()[1]), "-guardRlMap", args.map,
+                        "-guardRlAgent", args.agent, "-guardRlOpponent", args.opponent,
                         "-guardRlSeconds", str(args.horizon), "-logFile", str(self.log),
                     ],
                     cwd=ROOT,
@@ -88,10 +94,10 @@ class UnityMission(gym.Env):
         if not self.observation_space.contains(obs):
             raise RuntimeError("Unity returned an observation outside the agreed schema.")
         bits = message["mask"]
-        if not terminal and not 0 < bits < 1 << len(ACTIONS):
+        if not terminal and not 0 < bits < 1 << self.action_count:
             raise RuntimeError(f"Unity returned an invalid action mask {bits}.")
-        self.mask = np.array([bool(bits & (1 << i)) for i in range(len(ACTIONS))])
-        if not terminal and not np.array_equal(obs[-len(ACTIONS):], self.mask):
+        self.mask = np.array([bool(bits & (1 << i)) for i in range(self.action_count)])
+        if not terminal and not np.array_equal(obs[-self.action_count:], self.mask):
             raise RuntimeError("Observation action availability differs from the mask.")
         return obs
 
@@ -120,12 +126,12 @@ class UnityMission(gym.Env):
         action = int(action)
         if not self.active:
             raise RuntimeError("Call reset before stepping.")
-        if action < 0 or action >= len(ACTIONS) or not self.mask[action]:
+        if action < 0 or action >= self.action_count or not self.mask[action]:
             raise ValueError(f"Action {action} is masked in the current state.")
         self.actions[action] += 1
         return self._step(action)
 
-    def step_utility(self):
+    def step_baseline(self):
         if not self.active:
             raise RuntimeError("Call reset before stepping.")
         return self._step(-1)
@@ -147,7 +153,8 @@ class UnityMission(gym.Env):
             row = {
                 "seed": self.episode_seed, "guard": data["guard"], "outcome": data["outcome"],
                 "frames": data["frames"], "player_hp": data["playerHealth"], "guard_hp": data["guardHealth"],
-                "objectives": data["objectives"], "reward": self.episode_reward,
+                "objectives": data["objectives"], "guards_down": data["guardsDown"], "shots_fired": data["shotsFired"],
+                "reward": self.episode_reward,
                 "decisions": self.episode_steps, "choice_decisions": self.episode_choices,
             }
             data["episode_result"] = row
@@ -188,8 +195,8 @@ def play_episode(env, mode, episode_seed, guard, model=None):
     rng = np.random.default_rng(episode_seed)
     obs, _ = env.reset(options={"episode_seed": episode_seed, "guard": guard})
     while True:
-        if mode == "utility":
-            obs, _, terminated, truncated, info = env.step_utility()
+        if mode in ("utility", "player_bot"):
+            obs, _, terminated, truncated, info = env.step_baseline()
         else:
             mask = env.action_masks()
             if mode == "ppo":
@@ -204,7 +211,10 @@ def play_episode(env, mode, episode_seed, guard, model=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("smoke", "train", "eval"))
-    parser.add_argument("--unity", type=Path, required=True, help="Path to Unity.exe")
+    parser.add_argument("--unity", type=Path, required=True, help="Path to the Unity Editor executable")
+    parser.add_argument("--agent", choices=tuple(ACTIONS), default="guard")
+    parser.add_argument("--opponent", choices=("scripted", "bot", "utility"),
+                        help="Use bot or scripted against the guard policy, utility against the player policy")
     parser.add_argument("--map", choices=MAPS, default="Substation")
     parser.add_argument("--steps", type=int, default=4096)
     parser.add_argument("--seed", type=int)
@@ -212,6 +222,10 @@ def main():
     parser.add_argument("--horizon", type=int, default=90, help="Episode limit in simulated seconds")
     parser.add_argument("--model", type=Path, help="Local MaskablePPO checkpoint for matched evaluation")
     args = parser.parse_args()
+    if args.opponent is None:
+        args.opponent = "utility" if args.agent == "player" else "scripted"
+    if (args.agent == "player") != (args.opponent == "utility"):
+        parser.error("Use utility for player training and bot or scripted for guard training.")
     if args.seed is None:
         args.seed = 42 if args.mode == "train" else EVAL_SEED_START + 100
     if not args.unity.is_file():
@@ -226,12 +240,12 @@ def main():
         parser.error("--model must point to an existing local checkpoint and is only for eval.")
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    output = ROOT / "Artifacts" / "guard-rl" / f"{args.mode}-{stamp}"
+    output = ROOT / "Artifacts" / "guard-rl" / f"{args.mode}-{args.agent}-{stamp}"
     output.mkdir(parents=True)
     print(f"Run output {output}", flush=True)
     manifest = {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()}
     manifest.update(
-        protocol=PROTOCOL, actions=ACTIONS, features=FEATURES, torch=torch.__version__,
+        protocol=PROTOCOL, actions=ACTIONS[args.agent], features=FEATURES[args.agent], torch=torch.__version__,
         gymnasium=version("gymnasium"), stable_baselines3=version("stable-baselines3"),
         sb3_contrib=version("sb3-contrib"),
     )
@@ -252,7 +266,10 @@ def main():
             model.save(output / "ppo")
         else:
             model = MaskablePPO.load(args.model, device="cpu") if args.model else None
-            modes = ("utility", "random", "ppo") if model else ("utility", "random")
+            if model and (model.observation_space != env.observation_space or model.action_space != env.action_space):
+                raise ValueError(f"Checkpoint does not match the {args.agent} observation and action spaces.")
+            baseline = "utility" if args.agent == "guard" else "player_bot"
+            modes = (baseline, "random", "ppo") if model else (baseline, "random")
             for i in range(args.pairs):
                 offset = i % len(modes)
                 for mode in modes[offset:] + modes[:offset]:
@@ -265,7 +282,7 @@ def main():
         summary = {
             "decisions": env.steps, "choice_decisions": env.choice_steps,
             "seconds": round(elapsed, 2), "steps_per_second": round(env.steps / elapsed, 2),
-            "selected_actions": dict(zip(ACTIONS, env.actions.tolist())),
+            "selected_actions": dict(zip(ACTIONS[args.agent], env.actions.tolist())),
         }
         (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         print(summary, flush=True)
