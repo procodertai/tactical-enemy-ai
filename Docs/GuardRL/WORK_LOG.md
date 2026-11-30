@@ -10,4 +10,28 @@
 
 ## First connection smoke test
 
-A headless Substation run completed four episodes across Utility and masked random. The bridge processed 251 decisions in 5.92 seconds after Editor startup. Of those, 67 offered more than one action. One route extracted in both arms. The other stalled after the first terminal in both arms. The result verifies communication, reset, and masking and exposes a limitation of the scripted opponent.
+A headless Substation run with seeds 42 and 43 completed four episodes across Utility and masked random. The bridge processed 251 decisions in 5.92 seconds after Editor startup. Of those, 67 offered more than one action. One route extracted in both arms. The other stalled after the first terminal in both arms. The result verifies communication, reset, and masking and exposes a limitation of the scripted opponent.
+
+## First PPO checkpoint
+
+Commit `0cd667b` completed a CPU MaskablePPO run on Substation with seed 42. It collected **4,096 decisions in 40.34 seconds** after Editor startup. **1,073 decisions (26.2%)** offered a choice. Fifty-six episodes finished across guards 01, 02, and 03. The player extracted in 43 and the scripted route stalled in 13. None of the guards took damage in this setup.
+
+The checkpoint and run records are in `Artifacts/guard-rl/train-20261130T145600735095Z` on the training machine. The checkpoint is `ppo.zip` with SHA-256 `ed514fa838f52774a51b3ea08b75b9017d906ceab5cf30d517c3a1753cd7c751`. The measured 101.53 decisions per second projects to roughly 82 minutes for 500,000 decisions in this same setup. Measure throughput again after changing the opponent or curriculum.
+
+## First matched checkpoint evaluation
+
+Ran the three policies on six Substation cases with seeds 1,000,100 through 1,000,105, rotating the controlled guard and the evaluation order. Full rows are in `Artifacts/guard-rl/eval-20261130T145707293837Z/comparison.csv`.
+
+| Policy | Player extractions | Scripted route stalls | Mean final player HP |
+| --- | ---: | ---: | ---: |
+| Utility | 5 / 6 | 1 | 77.3 |
+| Masked random | 6 / 6 | 0 | 73.3 |
+| PPO | 5 / 6 | 1 | 84.0 |
+
+The player had more health left against this PPO checkpoint than against Utility. The two stalls happened on different seeds. One case had zero decisions with multiple actions in every arm. These results do not establish a PPO improvement. The opponent's limited behavior and route stalls make this a check of the training and evaluation pipeline.
+
+The next implementation task is a shooting opponent with recovery when a route is blocked. After adding it, rerun the matched Utility and masked-random scenarios before selecting a longer training budget. Rail Depot remains reserved for the transfer check.
+
+## Existing comparison check
+
+The original chase-only versus Squad tool completed all eight runs across Substation and Rail Depot with the shared route helper. The aggregate extraction counts matched the archived run (four Chase Only and three Squad). The stalled route and Squad convergence counts differed. Compare against fresh repeated runs on `main` before treating these metrics as a regression signal. The new CSVs and the prior reports are saved under `Artifacts/guard-rl/regression-20261130-215813` on the training machine.

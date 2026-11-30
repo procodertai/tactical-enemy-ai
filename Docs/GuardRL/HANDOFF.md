@@ -23,7 +23,7 @@ The launcher prints a unique run directory under `Artifacts/guard-rl`. Copy the 
 & $guardRlPython ML/guard_rl/run.py eval --unity $guardRlUnity --model $guardRlModel --pairs 6 --seed 1000100
 ```
 
-Use `--map RailDepot` for the final transfer check after freezing checkpoint selection. The current opponent walks two objective routes and takes damage. It cannot shoot back. Initial results therefore measure learning on that restricted opponent.
+Use `--map RailDepot` for the final transfer check after freezing checkpoint selection. Training episode seeds are drawn below 1,000,000. Evaluation seeds start at 1,000,000. The current opponent walks two objective routes and takes damage. It cannot shoot back or trigger sprint and rifle noise. Initial results therefore measure learning on that restricted opponent.
 
 ## How the starter works
 
