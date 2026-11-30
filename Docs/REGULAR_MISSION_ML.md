@@ -39,3 +39,9 @@ Unity 6000.6.0f1 completed 48 matched pairs with 24 seeds per map and the normal
 The mean paired squad-health difference was +10.42 HP with an exploratory 95% interval of −2.60 to +24.48. The paired extraction-rate interval was −6.25 to +6.25 percentage points. Utility remains the default and the learned selector stays experimental. The timing measures the guard decision code in the headless runs. Human playtesting and overall frame timing are separate measurements.
 
 The policy matched all 46 Unity parity fixtures exactly. The short same-seed replays reproduced the measured gameplay outcomes on both maps. The ordinary gameplay suites and Thien's existing demo logic and 505-row parity check also passed.
+
+## Longer training outcomes
+
+An additional 244 Substation layouts supplied 1,112 action and control rows. The combined varied dataset had 160 training, 105 validation, and 43 Rail Depot transfer groups after excluding mandatory and single-option decisions. Comparing checkpoints from the same replays, 255 of 860 informative action pairs changed order from three to twelve seconds.
+
+The strongest twelve-second candidate was a random forest trained against the free-running Utility control. On the fixed Substation validation split it improved team reward by 13.77 points per start and reduced guard deaths by 16. It also allowed one additional player extraction, so it failed the mission-outcome validation gate. In that replay, the learned choice and Utility control had the same composite team reward even though only the learned choice allowed extraction. The project keeps the tested experimental tree and Utility default. The analysis and exact replay rows are in `Artifacts/MissionLongHorizon/resumed-analysis/`.
