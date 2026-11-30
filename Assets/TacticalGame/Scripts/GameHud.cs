@@ -365,7 +365,9 @@ namespace TacticalGame
                 {
                     bool squadMode = game.AiMode == GuardAiMode.Squad;
                     Label(x + 39, y + 506, 470, 26, squadMode
-                        ? "SQUAD · Patrols and shared sightings  [F6]"
+                        ? game.CanUseLearnedMissionActions
+                            ? (game.UseLearnedMissionActions ? "SQUAD · Learned actions" : "SQUAD · Utility AI") + "  [F8]  [F6 Chase]"
+                            : "SQUAD · Patrols and shared sightings  [F6]"
                         : "CHASE ONLY · Comparison mode  [F6 for Squad]", 15, squadMode ? Cyan : Orange, true);
                 }
                 Label(x + 550, y + 213, 325, 25, "FIELD CONTROLS", 13, Cyan, true);

@@ -30,9 +30,15 @@ namespace TacticalGame
 
         float godViewAspect;
         bool useGodView;
+        UtilityEnemyController learnedActionOwner;
+        float learnedActionSlotUntil;
 
         public RoundState State { get; private set; } = RoundState.Briefing;
         public GuardAiMode AiMode { get; private set; }
+        public bool UseLearnedMissionActions { get; set; }
+        public bool CanUseLearnedMissionActions => useUtilitySquad && AiMode == GuardAiMode.Squad &&
+            (gameObject.scene.name == "Substation" || gameObject.scene.name == "RailDepot");
+        internal bool LearnedActionSlotFree => learnedActionOwner == null && Time.time >= learnedActionSlotUntil;
         public float Remaining { get; private set; }
         public float Elapsed => roundSeconds - Remaining;
         public bool Overview { get; private set; }
@@ -102,6 +108,11 @@ namespace TacticalGame
             }
             if (State == RoundState.Briefing && useUtilitySquad && Input.GetKeyDown(KeyCode.F6))
                 SetAiMode(AiMode == GuardAiMode.Squad ? GuardAiMode.ChaseOnly : GuardAiMode.Squad);
+            if (State == RoundState.Briefing && CanUseLearnedMissionActions && Input.GetKeyDown(KeyCode.F8))
+            {
+                if (RegularMissionActionPolicy.ModelAvailable) UseLearnedMissionActions = !UseLearnedMissionActions;
+                else Notify("Learned action model unavailable. Using Utility AI.");
+            }
             if (Input.GetKeyDown(KeyCode.Escape))
             {
                 if (State == RoundState.Playing) Pause();
@@ -146,6 +157,17 @@ namespace TacticalGame
         }
 
         public static void SetNextAiMode(GuardAiMode mode) => nextAiMode = mode;
+
+        internal void ClaimLearnedAction(UtilityEnemyController guard, float until)
+        {
+            learnedActionOwner = guard;
+            learnedActionSlotUntil = until;
+        }
+
+        internal void ReleaseLearnedAction(UtilityEnemyController guard)
+        {
+            if (learnedActionOwner == guard) learnedActionOwner = null;
+        }
 
         public void Pause()
         {

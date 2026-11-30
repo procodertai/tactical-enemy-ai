@@ -66,6 +66,8 @@ Keep the entire `Builds/LastLight` folder together, including the `LastLight_Dat
 
 On the briefing screen, press **F6** to choose Squad or Chase Only before starting the mission.
 
+On the Substation or Rail Depot briefing screen, press **F8** in Squad mode to toggle experimental learned guard actions. The mission starts with Utility AI selected. The learned policy can choose a different legal action for one guard at a time. F2 shows the number of model overrides and scored decisions for Guard 01. See the [regular-mission ML guide](REGULAR_MISSION_ML.md) for the comparison and reproduction commands.
+
 To watch live coordination, start in Squad mode and press **V**. Guard labels show their current action. Blue lines show current A* routes, green lines connect guards to claimed positions, and amber shows where the squad last saw you and which guards are using that report. Rail Depot's canopies cut away so you can follow the guards on the platforms. Let a guard spot you long enough to share a sighting. The other guards can use a confirmed report even after hearing a more recent sound. Press **F3** for the detailed squad panel or **F2** for Guard 01's decision scores. **F4** opens a separate example in the squad panel.
 
 Press **F7** to show or hide awareness bars, assigned roles, vision cones, and last known positions. These details start hidden in first person, on the overhead map, and in God View. A glimpse raises a guard's awareness. An alerted guard with a clear view shares your position. Teammates keep the confirmed location long enough to approach it, and God View marks that location as remembered after the live report expires.

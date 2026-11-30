@@ -11,6 +11,8 @@ namespace TacticalGame
         public bool useInGame;
         public float baseScore;
         public float switchMargin; // play-switch hysteresis in prediction units; 0 when the file lacks it (documented: then no margin)
+        public float minimumGain, commitSeconds;
+        public int[] supportedMasks;
         public string[] featureName, featureSource, featureType, featureCategory, options;
         public int[] treeStart, feature, left, right;
         public float[] threshold, value;

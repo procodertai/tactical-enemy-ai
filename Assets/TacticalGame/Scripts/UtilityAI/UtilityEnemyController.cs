@@ -61,11 +61,22 @@ namespace TacticalGame
             TeammateSighting = null;
             if (game == null || game.State != RoundState.Playing || !target.IsAlive)
             {
-                if (game == null || game.State != RoundState.Paused || !target.IsAlive) movement?.Stop();
+                if (game == null || game.State != RoundState.Paused || !target.IsAlive)
+                {
+                    ReleaseLearnedAction(game);
+                    movement?.Stop();
+                }
                 weapon.HideEffects();
                 return;
             }
-            if (observations == null) { movement?.Stop(); weapon.StopAiming(); LastSwitch = "Missing observation provider"; return; }
+            if (observations == null)
+            {
+                ReleaseLearnedAction(game);
+                movement?.Stop();
+                weapon.StopAiming();
+                LastSwitch = "Missing observation provider";
+                return;
+            }
             float dt = Time.deltaTime;
             weapon.Tick(dt);
             var observation = observations.Observe(weapon.range);
@@ -90,23 +101,34 @@ namespace TacticalGame
             bool invalid = (CurrentAction == EnemyAction.Fire && !UtilityScorer.CanFire(inputs)) ||
                 (movement != null && !movement.CanSelect(CurrentAction));
             bool respondToSighting = SharedSightingSource != null && SharedSightingSource != previousSource;
-            if (!weapon.IsReloading && (decisionLeft <= 0f || invalid || !initialized || respondToSighting))
+            if (weapon.IsReloading) ReleaseLearnedAction(game);
+            if (!weapon.IsReloading && (decisionLeft <= 0f || invalid || !initialized || respondToSighting ||
+                learnedAction.HasValue || resumeUtility))
             {
                 long started = Stopwatch.GetTimestamp();
-                Scores = chaseOnly ? null : UtilityScorer.Evaluate(inputs);
-                var next = chaseOnly ? UtilityScorer.SelectChaseOnly(inputs)
-                    : UtilityScorer.Select(Scores, CurrentAction, initialized && !(respondToSighting && CurrentAction == EnemyAction.Hold),
-                        held, minimumHold, switchMargin);
-                decisionTicks += Stopwatch.GetTimestamp() - started;
-                DecisionCount++;
-                if (!initialized || next != CurrentAction)
+                bool modelEnabled = !chaseOnly && game.UseLearnedMissionActions && game.CanUseLearnedMissionActions;
+                if (chaseOnly) Scores = null;
+                else if (modelEnabled || learnedAction.HasValue)
                 {
-                    LastSwitch = (initialized ? CurrentAction.ToString() : "Start") + " → " + next;
-                    if (Scores != null)
-                        foreach (var score in Scores) if (score.Action == next) LastSwitch += ": " + score.Reason;
-                    CurrentAction = next; held = 0f; initialized = true;
+                    if (learnedScores == null) learnedScores = new ActionScore[UtilityScorer.ActionCount];
+                    UtilityScorer.Evaluate(inputs, learnedScores);
+                    Scores = learnedScores;
                 }
-                decisionLeft = decisionInterval;
+                else Scores = UtilityScorer.Evaluate(inputs);
+
+                if (!KeepLearnedAction(game, modelEnabled, respondToSighting))
+                {
+                    ReleaseLearnedAction(game);
+                    var next = chaseOnly ? UtilityScorer.SelectChaseOnly(inputs)
+                        : UtilityScorer.Select(Scores, CurrentAction, initialized && !resumeUtility &&
+                            !(respondToSighting && CurrentAction == EnemyAction.Hold), held, minimumHold, switchMargin);
+                    bool overridden = modelEnabled && !resumeUtility && TryLearnedAction(game, next, out next);
+                    resumeUtility = false;
+                    ApplyAction(next, overridden);
+                    DecisionCount++;
+                    decisionLeft = decisionInterval;
+                }
+                decisionTicks += Stopwatch.GetTimestamp() - started;
             }
             movement?.Step(CurrentAction, knowledge, !chaseOnly, TeammateSighting.HasValue);
             if (weapon.IsReloading) return;
@@ -120,6 +142,19 @@ namespace TacticalGame
             weapon.StopAiming();
             if (movement != null && !tacticalNavigation.IsMoving && knowledge.HasValue && CurrentAction != EnemyAction.FallBack)
                 Face(knowledge.Value.ObservedPosition, dt);
+        }
+
+        void ApplyAction(EnemyAction next, bool overridden)
+        {
+            if (initialized && next == CurrentAction) return;
+            LastSwitch = (initialized ? CurrentAction.ToString() : "Start") + " → " + next;
+            if (overridden) LastSwitch += ": learned action";
+            else if (Scores != null)
+                foreach (var score in Scores)
+                    if (score.Action == next) LastSwitch += ": " + score.Reason;
+            CurrentAction = next;
+            held = 0f;
+            initialized = true;
         }
 
         SightingReport? ResolveKnowledge(EnemyObservation observation, SquadCoordinator squad)
@@ -164,6 +199,7 @@ namespace TacticalGame
 
         void OnDisable()
         {
+            ReleaseLearnedAction(GameSession.Instance);
             TeammateSighting = rememberedTeammateSighting = null;
             movement?.Stop();
             demoNavigation?.Stop();
@@ -177,7 +213,9 @@ namespace TacticalGame
             if (weapon == null || !(game != null && game.GodView ? showGodViewScores : showOverlay)) return;
             GUILayout.BeginArea(new Rect(Screen.width - 470, 130, 450, 330), GUI.skin.box); // right side: HUD and squad panel use the left
             bool chaseOnly = game != null && game.AiMode == GuardAiMode.ChaseOnly;
-            GUILayout.Label((chaseOnly ? "CHASE ONLY" : "UTILITY AI") + " — Guard " + target.targetId + " [F2]");
+            bool showLearned = game != null && game.UseLearnedMissionActions && game.CanUseLearnedMissionActions;
+            string mode = chaseOnly ? "CHASE ONLY" : showLearned ? "LEARNED ACTIONS" : "UTILITY AI";
+            GUILayout.Label(mode + " — Guard " + target.targetId + " [F2]");
             var perception = (observations as PerceptionObservation)?.Perception;
             GUILayout.Label(perception != null ? $"Perception (R4): {perception.State}{(perception.CanSeeTarget ? ", sees player" : "")}" : "Perception: not connected");
             GUILayout.Label($"Health {inputs.HealthFraction:P0} | Ammo {weapon.Ammo}/{weapon.magazineSize} + {weapon.Reserve}");
@@ -191,6 +229,8 @@ namespace TacticalGame
             if (Scores != null) foreach (var score in Scores)
                 GUILayout.Label($"{score.Action}: {(score.Available ? score.Score?.ToString("F2") ?? score.Priority.ToString() : "unavailable")} — {score.Reason}");
             GUILayout.Label("Last change: " + LastSwitch);
+            if (showLearned)
+                GUILayout.Label($"Learned overrides {LearnedOverrideCount} / {LearnedDecisionCount} scored");
             GUILayout.EndArea();
         }
     }
