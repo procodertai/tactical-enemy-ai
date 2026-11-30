@@ -17,6 +17,9 @@ namespace TacticalGame
 
         public void ResetHealth() => Current = maximum;
 
+        // Setup aid for ML trials: sets health directly without firing Damaged/Died.
+        public void SetCurrent(float value) => Current = Mathf.Clamp(value, 0f, maximum);
+
         public void TakeDamage(float amount)
         {
             if (!IsAlive || amount <= 0f) return;

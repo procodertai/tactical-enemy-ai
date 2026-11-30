@@ -12,6 +12,30 @@ namespace TacticalGame
         DemoDifficulty demoDifficulty;
         float demoOrderSince, peekPhaseSince, shelterCooldown, lastHealth;
         int shotsAtShelter, shotsAtPeek;
+        public struct DemoDecision
+        {
+            public bool SeesPlayer, HasClearShot, PlannedMovement, Arrived, Blocked, CoverRequired, Covered, InShelter,
+                CanMove, AvailMove, AvailReload, AvailFire, Forced;
+            public EnemyAction MoveAction, UtilityChoice;
+            public float Time;
+            // Snapshot taken at scoring time, before this frame's fire/reload/move/override take effect.
+            public int Ammo, Reserve;
+            public bool IsReloading;
+            public float Health01, HeldSeconds, DamageDealtBefore;
+            public TacticRole Role;
+            public SquadSignal OwnSignal;
+            public SquadSignal? PartnerSignal;
+            public Vector3? Contact;
+        }
+        float demoActionSince, demoOverrideUntil;
+        MLActionCommit demoActionCommit;
+        internal MLPolicy DemoActionPolicy { get; set; }
+        public DemoDecision LastDemoDecision { get; private set; }
+        public Vector3? DemoContact => demoContact;
+        public float DemoActionHeld => MLTrialRunner.GameplayTime - demoActionSince;
+        public EnemyAction? DemoOverride { get; private set; }
+        public void ForceDemoAction(EnemyAction action, float seconds) { DemoOverride = action; demoOverrideUntil = MLTrialRunner.GameplayTime + seconds; }
+        public void ClearDemoOverride() => DemoOverride = null;
         public UtilityEnemyController DemoCoverPartner { get; private set; }
         public TacticRole Role => demoOrder.Role;
         public Vector3? DemoDestination => peeking ? demoOrder.PeekPoint : demoOrder.Destination;
@@ -21,7 +45,7 @@ namespace TacticalGame
         public int Ammo => weapon.Ammo;
         public int DemoCapacity => weapon.magazineSize;
         public bool DemoReadyToCover => Alive && weapon.Active && !weapon.IsReloading && Ammo > 0;
-        public bool DemoNeedsShelter => Time.time < shelterCooldown ||
+        public bool DemoNeedsShelter => MLTrialRunner.GameplayTime < shelterCooldown ||
             Ammo <= 1 || weapon.ShotsFired - shotsAtShelter >= (demoDifficulty == DemoDifficulty.Hard ? 2 : 3);
         public PathMover DemoNavigation => demoNavigation;
         public bool DemoPeeking => peeking;
@@ -52,6 +76,9 @@ namespace TacticalGame
             lastHealth = Health01;
         }
 
+        // Trial setup lowers health directly; without this the next UpdateDemo reads it as a hit and starts the 2 s shelter cooldown.
+        public void SyncDemoHealth() { lastHealth = Health01; }
+
         internal void SetDemoDifficulty(DemoDifficulty difficulty)
         {
             demoDifficulty = difficulty;
@@ -76,7 +103,7 @@ namespace TacticalGame
                 demoRouteStarted = false;
                 peeking = false;
                 peekPhaseSince = -1f;
-                demoOrderSince = Time.time;
+                demoOrderSince = MLTrialRunner.GameplayTime;
                 demoOrder = order;
             }
             else if (!peeking) demoOrder.PeekPoint = order.PeekPoint;
@@ -95,7 +122,7 @@ namespace TacticalGame
             }
             float dt = Time.deltaTime;
             weapon.Tick(dt);
-            if (Health01 < lastHealth) shelterCooldown = Time.time + 2f;
+            if (Health01 < lastHealth) shelterCooldown = MLTrialRunner.GameplayTime + 2f;
             lastHealth = Health01;
             var observation = ReadDemoObservation();
             UpdatePeek();
@@ -103,7 +130,7 @@ namespace TacticalGame
             bool coverRequired = DemoCoverRequired;
             bool plannedMovement = DemoDestination.HasValue && !DemoArrived && !DemoBlocked;
             float waitForCover = demoDifficulty == DemoDifficulty.Hard ? .35f : .9f;
-            bool canMove = plannedMovement && (!coverRequired || covered || Time.time - demoOrderSince >= waitForCover);
+            bool canMove = plannedMovement && (!coverRequired || covered || MLTrialRunner.GameplayTime - demoOrderSince >= waitForCover);
             bool inShelter = Role == TacticRole.Shelter && !peeking && DemoArrived;
             bool fire = DemoHasClearShot(observation) && Ammo > 0 && !inShelter;
             var orderAction = Role == TacticRole.Retreater ? EnemyAction.FallBack :
@@ -124,9 +151,35 @@ namespace TacticalGame
                 new ActionScore(EnemyAction.Hold, true, ActionPriority.Fallback,
                     plannedMovement ? "Waiting for a partner to cover" : "Watch from this position")
             };
-            var next = weapon.IsReloading ? EnemyAction.Reload : UtilityScorer.Select(Scores, CurrentAction, false, 0f, 0f, 0f);
+            var utility = weapon.IsReloading ? EnemyAction.Reload : UtilityScorer.Select(Scores, CurrentAction, false, 0f, 0f, 0f);
+            bool forced = weapon.IsReloading;
+            foreach (var score in Scores) if (score.Available && score.Priority == ActionPriority.Rule) forced = true;
+            SquadSignal? partnerSignal = null;
+            if (DemoCoverPartner != null) partnerSignal = DemoCoverPartner.Signal;
+            LastDemoDecision = new DemoDecision
+            {
+                Ammo = Ammo, Reserve = weapon.Reserve, IsReloading = weapon.IsReloading, Health01 = Health01, HeldSeconds = DemoActionHeld,
+                DamageDealtBefore = weapon.DamageDealt, Role = Role, OwnSignal = Signal, PartnerSignal = partnerSignal, Contact = demoContact,
+                SeesPlayer = observation.Visible, HasClearShot = DemoHasClearShot(observation), PlannedMovement = plannedMovement,
+                Arrived = DemoArrived, Blocked = DemoBlocked, CoverRequired = coverRequired, Covered = covered, InShelter = inShelter,
+                CanMove = canMove, AvailMove = move.Available, AvailReload = reload.Available, AvailFire = Scores[2].Available,
+                Forced = forced, MoveAction = orderAction, UtilityChoice = utility, Time = Time.time
+            };
+            EnemyAction? selected = DemoActionPolicy != null && DemoActionPolicy.isActiveAndEnabled
+                ? DemoActionPolicy.SelectAction(this, LastDemoDecision, ref demoActionCommit)
+                : null;
+            var next = selected ?? utility;
+            if (selected.HasValue) DemoOverride = null;
+            else if (DemoOverride.HasValue)
+            {
+                bool available = false;
+                foreach (var score in Scores) if (score.Action == DemoOverride.Value && score.Available) available = true;
+                if (MLExplore.KeepOverride(forced, MLTrialRunner.GameplayTime, demoOverrideUntil, available)) next = DemoOverride.Value;
+                else DemoOverride = null;
+            }
             if (!initialized || next != CurrentAction)
             {
+                demoActionSince = MLTrialRunner.GameplayTime;
                 LastSwitch = next + " — " + Role;
                 CurrentAction = next;
                 initialized = true;
@@ -156,7 +209,7 @@ namespace TacticalGame
                 Face(demoContact.Value, dt);
             else if (!demoContact.HasValue)
             {
-                float sweep = Mathf.Sin(Time.time * .95f + transform.position.x * .1f) * 48f;
+                float sweep = Mathf.Sin(Time.timeSinceLevelLoad * .95f + transform.position.x * .1f) * 48f;
                 Face(transform.position + Quaternion.Euler(0f, sweep, 0f) * demoWatchDirection * 6f, dt);
             }
         }
@@ -166,17 +219,17 @@ namespace TacticalGame
             if (Role != TacticRole.Shelter || !demoOrder.PeekPoint.HasValue || !DemoArrived) return;
             if (peekPhaseSince < 0f)
             {
-                peekPhaseSince = Time.time;
+                peekPhaseSince = MLTrialRunner.GameplayTime;
                 if (!peeking) shotsAtShelter = weapon.ShotsFired;
             }
             if (!peeking)
             {
                 if (demoContact.HasValue && Ammo > 0 && !weapon.IsReloading &&
-                    Time.time - peekPhaseSince >= (demoDifficulty == DemoDifficulty.Hard ? .65f : 1f))
+                    MLTrialRunner.GameplayTime - peekPhaseSince >= (demoDifficulty == DemoDifficulty.Hard ? .65f : 1f))
                     SwitchPeek(true);
                 return;
             }
-            if (weapon.ShotsFired - shotsAtPeek >= 2 || Time.time - peekPhaseSince >= 2.5f || Ammo == 0)
+            if (weapon.ShotsFired - shotsAtPeek >= 2 || MLTrialRunner.GameplayTime - peekPhaseSince >= 2.5f || Ammo == 0)
                 SwitchPeek(false);
         }
 

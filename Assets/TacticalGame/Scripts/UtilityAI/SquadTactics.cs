@@ -137,14 +137,14 @@ namespace TacticalGame
             };
         }
 
-        public static SquadPlay Select(PlayScore[] scores, SquadPlay current, float heldSeconds, float minimumHold = MinHold)
+        public static SquadPlay Select(PlayScore[] scores, SquadPlay current, float heldSeconds, float minimumHold = MinHold, float switchMargin = SwitchMargin)
         {
             PlayScore best = scores[0];
             foreach (var candidate in scores)
                 if (candidate.Available && candidate.Score > best.Score) best = candidate;
             var previous = scores[(int)current];
             if (!previous.Available || best.Play == SquadPlay.CoveredRetreat) return best.Play;
-            if (heldSeconds < minimumHold || best.Score <= previous.Score + SwitchMargin) return current;
+            if (heldSeconds < minimumHold || best.Score <= previous.Score + switchMargin) return current;
             return best.Play;
         }
 
