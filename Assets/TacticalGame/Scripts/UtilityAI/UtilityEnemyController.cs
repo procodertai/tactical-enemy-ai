@@ -30,6 +30,10 @@ namespace TacticalGame
         float decisionLeft, held;
         bool initialized;
         bool showGodViewScores;
+#if UNITY_EDITOR
+        // Assigned only to the selected guard in the headless RL experiment.
+        public System.Func<UtilityInputs, int, float, bool, EnemyAction?> TrainingPolicy { get; set; }
+#endif
 
         void Awake()
         {
@@ -98,6 +102,22 @@ namespace TacticalGame
                     : UtilityScorer.Select(Scores, CurrentAction, initialized && !(respondToSighting && CurrentAction == EnemyAction.Hold),
                         held, minimumHold, switchMargin);
                 decisionTicks += Stopwatch.GetTimestamp() - started;
+#if UNITY_EDITOR
+                if (!chaseOnly && TrainingPolicy != null)
+                {
+                    bool committed = initialized && held < minimumHold && !(respondToSighting && CurrentAction == EnemyAction.Hold);
+                    int legal = TrainingActionMask(next, committed);
+                    var trainingInputs = inputs;
+                    // The only target position passed to the experiment comes from perception or a squad report.
+                    if (!inputs.Visible && knowledge.HasValue)
+                        trainingInputs.Distance = Vector3.Distance(transform.position, knowledge.Value.ObservedPosition);
+                    var chosen = TrainingPolicy(trainingInputs, legal,
+                        knowledge.HasValue ? Mathf.Max(0f, Time.time - knowledge.Value.ObservedAt) : 0f,
+                        TeammateSighting.HasValue);
+                    if (chosen.HasValue && (uint)chosen.Value < 8u && (legal & (1 << (int)chosen.Value)) != 0)
+                        next = chosen.Value;
+                }
+#endif
                 DecisionCount++;
                 if (!initialized || next != CurrentAction)
                 {
@@ -121,6 +141,22 @@ namespace TacticalGame
             if (movement != null && !tacticalNavigation.IsMoving && knowledge.HasValue && CurrentAction != EnemyAction.FallBack)
                 Face(knowledge.Value.ObservedPosition, dt);
         }
+
+#if UNITY_EDITOR
+        int TrainingActionMask(EnemyAction utility, bool committed)
+        {
+            int available = 0;
+            foreach (var score in Scores)
+            {
+                if (!score.Available) continue;
+                if (score.Priority == ActionPriority.Rule) return 1 << (int)utility;
+                if (score.Priority == ActionPriority.Scored) available |= 1 << (int)score.Action;
+            }
+            int current = 1 << (int)CurrentAction;
+            if (committed && (available & current) != 0) return current;
+            return available != 0 ? available : 1 << (int)EnemyAction.Hold;
+        }
+#endif
 
         SightingReport? ResolveKnowledge(EnemyObservation observation, SquadCoordinator squad)
         {

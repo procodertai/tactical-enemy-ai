@@ -10,6 +10,8 @@ The graphics now reuse **Unity Multiplayer FPS template 1.0.8**: rigged Armature
 
 Start with [the step-by-step running guide](Docs/RUNNING.md), then [the short learning guide](Docs/LEARNING.md).
 
+For the guard reinforcement-learning experiment, see the [training handoff](Docs/GuardRL/HANDOFF.md) and [project plan](Docs/GuardRL/PLAN.md).
+
 The original preview under `Builds/Compatibility2021` predates the integrated squad. Use the Windows build command below to package your current checkout.
 
 ## Quick start
