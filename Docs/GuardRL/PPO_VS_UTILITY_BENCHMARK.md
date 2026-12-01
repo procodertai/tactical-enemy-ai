@@ -1,5 +1,7 @@
 # PPO versus Utility guards
 
+The results below use the earlier combat settings of 9 damage per guard hit and 1.5 seconds between guard shots. The current shared `CombatBalance` rules need their own benchmark.
+
 The benchmark separates checkpoint selection from the final comparison. Every policy in a comparison plays the same maps, seeds, player profiles, opening setups, and 90-second mission horizon.
 
 ## Results

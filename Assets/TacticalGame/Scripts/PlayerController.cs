@@ -59,6 +59,9 @@ namespace TacticalGame
         void Awake()
         {
             controller = GetComponent<CharacterController>();
+            walkSpeed = CombatBalance.WalkSpeed;
+            sprintSpeed = CombatBalance.SprintSpeed;
+            if (health != null) { health.maximum = CombatBalance.MaxHealth; health.ResetHealth(); }
             externalAimDirection = transform.forward;
             sensitivity = PlayerPrefs.GetFloat("LookSensitivity", sensitivity);
         }

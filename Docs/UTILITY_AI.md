@@ -27,7 +27,7 @@ Run **Tactical Game → Utility AI → Check decision scenarios**. Expect a PASS
 
 ## 2. Understand execution
 
-`EnemyWeapon` owns six loaded rounds, 24 reserve rounds, reload timing, warning timing, shots and feedback. Reloading transfers missing ammunition after 1.7 seconds. Each shot consumes one round and checks the first physical collision again. Defaults preserve 8 damage, 19-metre range, a 1.2-second warning, and 1.6 seconds between shots.
+`EnemyWeapon` owns the magazine, reserve ammunition, reload timing, warning timing, shots and feedback. Its gameplay values come from `CombatBalance`, the same rule set the player's rifle and movement use: 25 damage, 7 shots per second, 90-metre range, a 24-round magazine with 120 in reserve, and a 1.7-second reload. Guards also share the player's 100 health, 5 m/s walk and 8 m/s sprint. Because guards aim by code, they get a 0.5-second reaction before the first shot and up to 4° of spread on every shot. Each shot consumes one round and only damages what the spread ray hits first.
 
 `UtilityEnemyController` supplies state, scores every 0.2 seconds, selects an action and asks the weapon to execute it. Reload is committed until complete. Pause freezes its timers. Combat continues in God View and on the map. Death and round end stop combat. Restart reloads the scene and initializes state again.
 

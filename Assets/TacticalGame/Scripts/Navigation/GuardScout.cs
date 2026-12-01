@@ -16,7 +16,7 @@ namespace TacticalGame
 
         [Header("Speed")]
         public float patrolSpeed = 2.2f;
-        public float chaseSpeed = 4.2f;
+        public float chaseSpeed = CombatBalance.SprintSpeed;
 
         [Header("Chase")]
         public float attackDistance = 12f;
@@ -48,6 +48,9 @@ namespace TacticalGame
         void Awake()
         {
             mover = GetComponent<PathMover>();
+            // Same legs as the player: walk while fighting, sprint to chase. Patrol stays a slower stroll.
+            mover.speed = CombatBalance.WalkSpeed;
+            chaseSpeed = CombatBalance.SprintSpeed;
             health = GetComponent<Health>();
             basic = GetComponent<BasicGuard>();
             lastDir = transform.forward;

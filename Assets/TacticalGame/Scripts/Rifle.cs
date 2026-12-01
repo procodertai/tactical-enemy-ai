@@ -37,6 +37,12 @@ namespace TacticalGame
         void Awake()
         {
             player = GetComponent<PlayerController>();
+            magazineSize = CombatBalance.MagazineSize;
+            startingReserve = CombatBalance.StartingReserve;
+            damage = CombatBalance.Damage;
+            roundsPerSecond = CombatBalance.RoundsPerSecond;
+            reloadSeconds = CombatBalance.ReloadSeconds;
+            range = CombatBalance.Range;
             Ammo = magazineSize;
             Reserve = startingReserve;
             rest = weaponModel.localPosition;

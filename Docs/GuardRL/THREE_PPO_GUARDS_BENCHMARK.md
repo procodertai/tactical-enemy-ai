@@ -1,5 +1,7 @@
 # Three PPO guards versus three Utility guards
 
+The results below use the earlier combat settings of 9 damage per guard hit and 1.5 seconds between guard shots. Running the commands on the shared `CombatBalance` rules measures the newer combat settings. Use a fresh benchmark output folder for that run.
+
 All three PPO guards use the same saved policy. Each guard sends its own observations, squad role, and action mask to the model and receives its own action. The squad continues to use the game's existing shared sightings and role assignment. The benchmark uses the checkpoints from the 128-update run directly. That run trained one PPO guard per match with Utility teammates.
 
 ## Checkpoint selection and final test
@@ -53,7 +55,7 @@ $rlPython = '.\Artifacts\guard-rl\.venv\Scripts\python.exe'
 $rlUnity = 'D:\Unity\Hub\Editor\6000.6.0f1\Editor\Unity.exe'
 $rlRun = 'Artifacts/guard-rl/joint-20261130T213220203353Z'
 $rlReference = 'Artifacts/guard-rl/joint-20261130T194357627612Z/update-010/player_ppo.zip'
-$rlBenchmark = 'Artifacts/guard-rl/ppo-benchmark-3-guards'
+$rlBenchmark = 'Artifacts/guard-rl/ppo-benchmark-3-guards-rerun'
 
 & $rlPython -B -u ML/guard_rl/eval_joint.py --unity $rlUnity --run $rlRun --reference-player $rlReference --ppo-guards 3 --output $rlBenchmark
 & $rlPython -B ML/guard_rl/plot_ppo_benchmark.py $rlBenchmark

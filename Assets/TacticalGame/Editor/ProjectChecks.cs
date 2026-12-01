@@ -361,6 +361,16 @@ namespace TacticalGame.Editor
                         var firstSensor = firstGuard.GetComponent<GuardPerception>();
                         foreach (var sensor in ProjectChecks.FindAll<GuardPerception>()) sensor.enabled = sensor == firstSensor;
                         guardTestPosition = firstGuard.transform.position;
+                        foreach (var weapon in ProjectChecks.FindAll<EnemyWeapon>())
+                        {
+                            var scout = weapon.GetComponent<GuardScout>();
+                            ProjectChecks.Require(weapon.damage == rifle.damage && Mathf.Approximately(weapon.shotInterval, 1f / rifle.roundsPerSecond) &&
+                                weapon.range == rifle.range && weapon.magazineSize == rifle.magazineSize &&
+                                weapon.startingReserve == rifle.startingReserve && weapon.reloadSeconds == rifle.reloadSeconds &&
+                                weapon.GetComponent<Health>().maximum == player.health.maximum &&
+                                (scout == null || scout.chaseSpeed == player.sprintSpeed), "Guards and the player share one combat balance");
+                        }
+                        UseDeterministicGuardFire();
                         game.targets[0].body.rotation = Quaternion.LookRotation(Vector3.forward);
                         game.Begin();
                         Place(player, firstGuard.transform.position + new Vector3(0, 0, -4));
@@ -654,6 +664,7 @@ namespace TacticalGame.Editor
                         stage++; waitUntil = Time.unscaledTime + .4f; break;
                     case 23:
                         var retreating = game.targets[0];
+                        UseDeterministicGuardFire(); // Restart reloaded the scene and its balanced, spread guard fire.
                         foreach (var controller in ProjectChecks.FindAll<UtilityEnemyController>())
                             controller.enabled = controller.gameObject == retreating.gameObject;
                         foreach (var sensor in ProjectChecks.FindAll<GuardPerception>()) sensor.enabled = false;
@@ -1068,6 +1079,16 @@ namespace TacticalGame.Editor
             player.transform.position = position + Vector3.up * .1f;
             controller.enabled = true;
             Physics.SyncTransforms();
+        }
+
+        // The scripted checks assume the older slow, perfectly aimed guard fire so their timeline stays deterministic.
+        static void UseDeterministicGuardFire()
+        {
+            foreach (var weapon in ProjectChecks.FindAll<EnemyWeapon>())
+            {
+                weapon.damage = 8f; weapon.warningSeconds = 1.2f; weapon.shotInterval = 1.6f;
+                weapon.range = 19f; weapon.spreadDegrees = 0f;
+            }
         }
 
         static void Complete(bool failed = false)
