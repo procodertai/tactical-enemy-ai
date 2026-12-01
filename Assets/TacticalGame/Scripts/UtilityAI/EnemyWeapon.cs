@@ -5,10 +5,13 @@ namespace TacticalGame
     [RequireComponent(typeof(Health))]
     public sealed class EnemyWeapon : MonoBehaviour
     {
-        [Min(1)] public int magazineSize = 6;
-        [Min(0)] public int startingReserve = 24;
-        [Min(.1f)] public float reloadSeconds = 1.7f;
-        public float range = 19f, damage = 8f, warningSeconds = 1.2f, shotInterval = 1.6f;
+        // Gameplay values come from CombatBalance in Awake; demos and checks may change them afterwards.
+        [Min(1)] public int magazineSize = CombatBalance.MagazineSize;
+        [Min(0)] public int startingReserve = CombatBalance.StartingReserve;
+        [Min(.1f)] public float reloadSeconds = CombatBalance.ReloadSeconds;
+        public float range = CombatBalance.Range, damage = CombatBalance.Damage,
+            warningSeconds = CombatBalance.GuardReactionSeconds, shotInterval = CombatBalance.ShotInterval;
+        [Min(0)] public float spreadDegrees = CombatBalance.GuardSpreadDegrees;
         public Light warningLight;
         public LineRenderer tracer;
         public int Ammo { get; private set; }
@@ -23,6 +26,11 @@ namespace TacticalGame
         void Awake()
         {
             health = GetComponent<Health>();
+            health.maximum = CombatBalance.MaxHealth; health.ResetHealth();
+            magazineSize = CombatBalance.MagazineSize; startingReserve = CombatBalance.StartingReserve;
+            reloadSeconds = CombatBalance.ReloadSeconds; range = CombatBalance.Range; damage = CombatBalance.Damage;
+            warningSeconds = CombatBalance.GuardReactionSeconds; shotInterval = CombatBalance.ShotInterval;
+            spreadDegrees = CombatBalance.GuardSpreadDegrees;
             Ammo = magazineSize; Reserve = startingReserve;
             StopAiming();
         }
@@ -52,7 +60,7 @@ namespace TacticalGame
         {
             if (!Active || IsReloading || Ammo <= 0) return false;
             // Never shoot through a wall, even if an observation is stale.
-            if (!TryGetShot(point, out var hit))
+            if (!TryGetShot(point, out _))
             { StopAiming(); return false; }
             if (!aiming) { aiming = true; warningLeft = warningSeconds; }
             if (warningLight != null) { warningLight.enabled = true; warningLight.intensity = 1.3f + Mathf.Sin(Time.time * 14f) * .6f; }
@@ -60,13 +68,23 @@ namespace TacticalGame
             if (warningLeft > 0f || shotLeft > 0f) return false;
             Ammo--; ShotsFired++; shotLeft = shotInterval;
             Vector3 origin = transform.position + Vector3.up * 1.45f;
+            // Like the player's shot, the bullet only damages what the (spread) ray actually hits first.
+            Vector3 direction = CombatBalance.Scatter(point - origin, spreadDegrees);
+            Vector3 end = origin + direction * range;
             var game = GameSession.Instance;
-            game.ReportPlayerHitFrom(origin);
-            game.player.health.TakeDamage(damage);
+            if (Physics.Raycast(origin, direction, out var hit, range, ~0, QueryTriggerInteraction.Ignore))
+            {
+                end = hit.point;
+                if (hit.collider.GetComponentInParent<PlayerController>() == game.player)
+                {
+                    game.ReportPlayerHitFrom(origin);
+                    game.player.health.TakeDamage(damage);
+                }
+            }
             if (tracer != null)
             {
-                tracer.SetPosition(0, origin + (point - origin).normalized * .6f);
-                tracer.SetPosition(1, hit.point);
+                tracer.SetPosition(0, origin + direction * .6f);
+                tracer.SetPosition(1, end);
                 tracer.enabled = true;
             }
             flashLeft = .07f;

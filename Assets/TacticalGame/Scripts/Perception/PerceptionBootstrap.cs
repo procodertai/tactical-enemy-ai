@@ -64,10 +64,7 @@ namespace TacticalGame
                 weapon = guard.gameObject.AddComponent<EnemyWeapon>();
                 weapon.warningLight = baseline.warningLight;
                 weapon.tracer = baseline.tracer;
-                weapon.range = baseline.range;
-                weapon.damage = baseline.damage;
-                weapon.warningSeconds = baseline.warningSeconds;
-                weapon.shotInterval = baseline.shotInterval;
+                // Damage, fire rate, range and spread come from CombatBalance in EnemyWeapon.Awake.
             }
             if (!guard.TryGetComponent<EnemyObservationProvider>(out var observations))
                 observations = guard.gameObject.AddComponent<PerceptionObservation>();

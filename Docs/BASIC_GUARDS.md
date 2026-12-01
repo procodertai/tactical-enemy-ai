@@ -2,9 +2,9 @@
 
 `BasicGuard.cs` is a deliberately small combat baseline that you can replace in a later course lesson. It makes the new character models dangerous enough to test shooting, health, cover, and the mission loop.
 
-Each guard stays at its spawn point. During normal first-person play it checks whether the player is within **19 metres**, and whether the first collider along its weapon ray belongs to the player. Solid geometry and other guards obstruct the shot. This direct player reference is a shortcut; it is not a proper perception or knowledge model.
+Each guard stays at its spawn point. During normal first-person play it checks whether the player is within **90 metres** (the same range as the player's rifle), and whether the first collider along its weapon ray belongs to the player. Solid geometry and other guards obstruct the shot. This direct player reference is a shortcut; it is not a proper perception or knowledge model.
 
-When a clear shot becomes available, the guard turns toward the player and shows a pulsing warning light for **1.2 seconds**. It then fires **8 damage** every **1.6 seconds**. Losing the clear shot resets the warning. A dead guard stops attacking. Pause suspends attacks. Combat and the mission clock continue in God View and on the map.
+When a clear shot becomes available, the guard turns toward the player and shows a pulsing warning light for **0.5 seconds** (its reaction time). It then fires with the player's rifle stats: **25 damage** at **7 shots per second**. Each guard shot has up to **4°** of spread, so it can miss, especially at long range. Losing the clear shot resets the warning. A dead guard stops attacking. Pause suspends attacks. Combat and the mission clock continue in God View and on the map.
 
 The values are public Inspector fields on the **Basic Guard** component. To make your first walkthrough easier, increase **Warning Seconds** or **Shot Interval**. To return to harmless shooting practice, disable the Basic Guard component on all three enemies before entering Play mode.
 

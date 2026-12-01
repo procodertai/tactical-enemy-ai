@@ -7,10 +7,12 @@ namespace TacticalGame
     [RequireComponent(typeof(TargetDummy))]
     public sealed class BasicGuard : MonoBehaviour
     {
-        [Min(1)] public float range = 19f;
-        [Min(.1f)] public float warningSeconds = 1.2f;
-        [Min(.2f)] public float shotInterval = 1.6f;
-        [Min(1)] public float damage = 8f;
+        // Gameplay values come from CombatBalance in Awake, so this guard matches the player's rifle.
+        [Min(1)] public float range = CombatBalance.Range;
+        [Min(.1f)] public float warningSeconds = CombatBalance.GuardReactionSeconds;
+        [Min(.05f)] public float shotInterval = CombatBalance.ShotInterval;
+        [Min(1)] public float damage = CombatBalance.Damage;
+        [Min(0)] public float spreadDegrees = CombatBalance.GuardSpreadDegrees;
         public Light warningLight;
         public LineRenderer tracer;
         public bool CanShoot { get; private set; }
@@ -23,6 +25,10 @@ namespace TacticalGame
         void Awake()
         {
             target = GetComponent<TargetDummy>();
+            range = CombatBalance.Range; warningSeconds = CombatBalance.GuardReactionSeconds;
+            shotInterval = CombatBalance.ShotInterval; damage = CombatBalance.Damage;
+            spreadDegrees = CombatBalance.GuardSpreadDegrees;
+            if (target.health != null) { target.health.maximum = CombatBalance.MaxHealth; target.health.ResetHealth(); }
             tracer.enabled = false;
         }
 
@@ -59,15 +65,20 @@ namespace TacticalGame
             if (Time.time < shotAt) return;
             shotAt = Time.time + shotInterval;
             ShotsFired++;
-            // Recheck the actual first collision every shot. Walls and other guards stop bullets.
-            if (Physics.Raycast(origin, direction.normalized, out var shot, range, ~0, QueryTriggerInteraction.Ignore) &&
-                shot.collider.GetComponentInParent<PlayerController>() == game.player)
+            // Recheck the actual first collision every shot, with spread. Walls and other guards stop bullets.
+            Vector3 aim = CombatBalance.Scatter(direction, spreadDegrees);
+            Vector3 end = origin + aim * range;
+            if (Physics.Raycast(origin, aim, out var shot, range, ~0, QueryTriggerInteraction.Ignore))
             {
-                game.ReportPlayerHitFrom(origin);
-                game.player.health.TakeDamage(damage);
+                end = shot.point;
+                if (shot.collider.GetComponentInParent<PlayerController>() == game.player)
+                {
+                    game.ReportPlayerHitFrom(origin);
+                    game.player.health.TakeDamage(damage);
+                }
             }
-            tracer.SetPosition(0, origin + direction.normalized * .6f);
-            tracer.SetPosition(1, origin + direction.normalized * direction.magnitude);
+            tracer.SetPosition(0, origin + aim * .6f);
+            tracer.SetPosition(1, end);
             flashUntil = Time.time + .07f;
             GameAudio.Instance.EnemyShot();
         }
