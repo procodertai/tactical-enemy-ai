@@ -47,12 +47,18 @@ def footer(fig, text):
     fig.text(.08, .075, text, fontsize=14, color=GRAY)
 
 
+def final_player(report):
+    update = report["selected_player_update"]
+    return f"Frozen PPO player (update {update})" if update else "Frozen starting PPO player"
+
+
 def learning_curve(report, role):
     guard = role == "guard"
     title = "Did the guards get better?" if guard else "Did the player get better?"
     if guard:
         squad = "Three PPO guards" if report["learned_guard_slots"] == 3 else "PPO guard + Utility teammates"
-        subtitle = f"{squad} vs. the same frozen PPO player · Lower escape rate favors guards"
+        opponent = final_player(report) if report.get("selection_method") else "the same frozen PPO player"
+        subtitle = f"{squad} vs. {opponent} · Lower escape rate favors guards"
     else:
         subtitle = "The same Utility squad faced each player checkpoint · Higher escape rate favors player"
     baseline = "guard-utility" if guard else "player-bot"
@@ -84,7 +90,7 @@ def learning_curve(report, role):
 def outcomes(report):
     final = report["final"]
     fig, ax = layout("How did the final matches end?",
-                     f"Same frozen PPO player · {final['utility']['Overall']['matches']} matched scenarios across both maps")
+                     f"{final_player(report)} · {final['utility']['Overall']['matches']} matched scenarios across both maps")
     names = ("Utility squad", ppo_label(report))
     data = [final[config]["Overall"] for config in ("utility", "ppo")]
     left = np.zeros(len(data))
@@ -116,7 +122,7 @@ def outcomes(report):
 def progress(report):
     final = report["final"]
     fig, ax = layout("Where did the player get stopped?",
-                     f"Same frozen PPO player · {final['utility']['Overall']['matches']} matched scenarios across both maps")
+                     f"{final_player(report)} · {final['utility']['Overall']['matches']} matched scenarios across both maps")
     x = np.arange(3)
     for config, offset, label, color in (("utility", -.18, "Utility squad", GRAY),
                                         ("ppo", .18, ppo_label(report), BLUE)):
