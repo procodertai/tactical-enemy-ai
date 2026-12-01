@@ -8,7 +8,7 @@ namespace TacticalGame
         [Min(1)] public int magazineSize = 6;
         [Min(0)] public int startingReserve = 24;
         [Min(.1f)] public float reloadSeconds = 1.7f;
-        public float range = 19f, damage = 8f, warningSeconds = 1.2f, shotInterval = 1.6f;
+        public float range = 19f, damage = 9f, warningSeconds = 1.2f, shotInterval = 1.5f;
         public Light warningLight;
         public LineRenderer tracer;
         public int Ammo { get; private set; }
@@ -16,6 +16,9 @@ namespace TacticalGame
         public int ShotsFired { get; private set; }
         public bool IsReloading { get; private set; }
         public bool Active => GameSession.Instance != null && GameSession.Instance.CanControl && health.IsAlive;
+#if UNITY_EDITOR
+        public event System.Action TrainingPlayerDamaged;
+#endif
         Health health;
         float reloadLeft, shotLeft, warningLeft, flashLeft;
         bool aiming;
@@ -62,7 +65,13 @@ namespace TacticalGame
             Vector3 origin = transform.position + Vector3.up * 1.45f;
             var game = GameSession.Instance;
             game.ReportPlayerHitFrom(origin);
+#if UNITY_EDITOR
+            float previousHealth = game.player.health.Current;
+#endif
             game.player.health.TakeDamage(damage);
+#if UNITY_EDITOR
+            if (game.player.health.Current < previousHealth) TrainingPlayerDamaged?.Invoke();
+#endif
             if (tracer != null)
             {
                 tracer.SetPosition(0, origin + (point - origin).normalized * .6f);

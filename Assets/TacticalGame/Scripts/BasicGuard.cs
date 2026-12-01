@@ -9,8 +9,8 @@ namespace TacticalGame
     {
         [Min(1)] public float range = 19f;
         [Min(.1f)] public float warningSeconds = 1.2f;
-        [Min(.2f)] public float shotInterval = 1.6f;
-        [Min(1)] public float damage = 8f;
+        [Min(.2f)] public float shotInterval = 1.5f;
+        [Min(1)] public float damage = 9f;
         public Light warningLight;
         public LineRenderer tracer;
         public bool CanShoot { get; private set; }

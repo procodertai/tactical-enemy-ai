@@ -213,6 +213,8 @@ namespace TacticalGame
                 if (!ReferenceEquals(player.Focus, promptFocus) || version != promptVersion)
                 { promptFocus = player.Focus; promptVersion = version; promptText = player.Focus.Prompt; }
                 Label(width / 2 - 240, promptTop + 8, 480, 29, promptText, 17, Cyan, true, TextAnchor.MiddleCenter);
+                if (player.Focus is ObjectiveTerminal && player.TerminalProgress > 0f)
+                    Box(width / 2 - 250, promptTop + 39, 500 * player.TerminalProgress, 4, Cyan);
             }
             if (Time.unscaledTime < game.MessageUntil)
             {

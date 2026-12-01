@@ -19,6 +19,7 @@ namespace TacticalGame
         [Header("Interaction")]
         public float interactionDistance = 3.1f;
         public WorldInteractable Focus { get; private set; }
+        public float TerminalProgress => terminalSeconds / ObjectiveTerminal.RestoreSeconds;
         public bool IsMoving { get; private set; }
         public Vector3 AimDirection => !BotDriven && GameSession.Instance != null && !GameSession.Instance.FirstPerson
             ? externalAimDirection : viewCamera.transform.forward;
@@ -48,6 +49,8 @@ namespace TacticalGame
         CharacterController controller;
         GameObject godViewAvatar;
         Vector3 externalAimDirection;
+        ObjectiveTerminal restoringTerminal;
+        float terminalSeconds;
         float pitch;
         float verticalSpeed;
         float stepClock;
@@ -76,6 +79,7 @@ namespace TacticalGame
             IsMoving = false;
             if (game == null || !game.CanControl)
             {
+                CancelTerminalInteraction();
                 if (kickPitch != 0f || kickRoll != 0f)
                 {
                     kickPitch = kickRoll = 0f;
@@ -116,15 +120,17 @@ namespace TacticalGame
             float z = (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow) ? 1f : 0f)
                     - (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow) ? 1f : 0f);
             ApplyControls(new Vector2(x, z), Input.mousePosition, Input.GetKey(KeyCode.LeftShift),
-                Input.GetKeyDown(KeyCode.Space), Input.GetKeyDown(KeyCode.E), Time.deltaTime);
+                Input.GetKeyDown(KeyCode.Space), Input.GetKeyDown(KeyCode.E), Time.deltaTime,
+                holdInteraction: Input.GetKey(KeyCode.E));
         }
 
-        public void ApplyControls(Vector2 move, Vector2 pointer, bool sprint, bool jump, bool interact, float deltaTime)
+        public void ApplyControls(Vector2 move, Vector2 pointer, bool sprint, bool jump, bool interact, float deltaTime,
+            bool holdInteraction = false, WorldInteractable desiredInteraction = null)
         {
             var game = GameSession.Instance;
             Focus = null;
             IsMoving = false;
-            if (game == null || !game.CanControl) return;
+            if (game == null || !game.CanControl) { CancelTerminalInteraction(); return; }
 
             bool firstPerson = BotDriven || game.FirstPerson;
             var axes = firstPerson ? transform : game.ActiveCamera.transform;
@@ -152,8 +158,42 @@ namespace TacticalGame
 
             if (firstPerson) Focus = FindInteractable(viewCamera.transform.forward);
             else AimFromExternalView(game, pointer);
-            if (Focus != null && interact) Focus.Interact(this);
+            bool botInteracting = desiredInteraction != null && Focus == desiredInteraction;
+            UpdateInteraction(Focus, interact || botInteracting, holdInteraction || botInteracting, deltaTime);
             if (transform.position.y < -8f) health.TakeDamage(health.maximum);
+        }
+
+        // Callers supply the item they can currently reach and are targeting.
+        public void UpdateInteraction(WorldInteractable item, bool pressed, bool held, float deltaTime)
+        {
+            if (GameSession.Instance == null || !GameSession.Instance.CanControl)
+            {
+                CancelTerminalInteraction();
+                return;
+            }
+            if (held && item is ObjectiveTerminal terminal && !terminal.Completed)
+            {
+                if (restoringTerminal != terminal)
+                {
+                    terminalSeconds = 0f;
+                    restoringTerminal = terminal;
+                }
+                terminalSeconds += Mathf.Max(0f, deltaTime);
+                if (terminalSeconds >= ObjectiveTerminal.RestoreSeconds)
+                {
+                    terminal.FinishRestoring();
+                    CancelTerminalInteraction();
+                }
+                return;
+            }
+            CancelTerminalInteraction();
+            if (pressed && item != null && !(item is ObjectiveTerminal)) item.Interact(this);
+        }
+
+        internal void CancelTerminalInteraction()
+        {
+            restoringTerminal = null;
+            terminalSeconds = 0f;
         }
 
         public void ShowGodViewAvatar(bool shown)

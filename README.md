@@ -20,7 +20,7 @@ The original preview under `Builds/Compatibility2021` predates the integrated sq
 2. Open it using **Unity 6000.6.0f1** and wait for asset import.
 3. Open `Assets/TacticalGame/Scenes/Substation.unity`.
 4. Press the editor's **Play** button, then **Begin Mission** in the Game view.
-5. Walk to cyan terminals **A** and **B**, look at each screen and press **E**. Then use **E** at the exit gate.
+5. Walk to cyan terminals **A** and **B**, look at each screen and hold **E** for 2.5 seconds. Taking damage interrupts restoration. Then use **E** at the exit gate.
 
 | Input | Action |
 | --- | --- |
@@ -30,7 +30,7 @@ The original preview under `Builds/Compatibility2021` predates the integrated sq
 | Space | Jump |
 | Left / right mouse | Fire / hold to aim in first person |
 | R | Reload |
-| E | Interact with the nearby object you are pointing at |
+| E | Hold to restore a terminal, or press to use a supply crate or the exit |
 | Tab | Open or close the playable overhead map |
 | V | Switch between first person and arena-wide 3D God View |
 | F2 | Show Guard 01's Utility AI scores |

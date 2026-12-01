@@ -97,9 +97,15 @@ namespace TacticalGame.Editor
                     player.viewCamera.transform.LookAt(next.Aim);
                     if (!CanReach(player.viewCamera.transform.position, next.Aim, player, next.Interact, false))
                     {
+                        player.UpdateInteraction(null, false, false, 0f);
                         return Time.time - lastProgressAt <= 4f;
                     }
-                    next.Interact.Interact(player);
+                    player.UpdateInteraction(next.Interact, true, true, Time.deltaTime);
+                    if (next.Interact is ObjectiveTerminal terminal && !terminal.Completed)
+                    {
+                        lastProgressAt = Time.time;
+                        return true;
+                    }
                 }
                 waypoint++;
                 lastProgressAt = Time.time;
@@ -110,6 +116,7 @@ namespace TacticalGame.Editor
             }
 
             var step = Vector3.ClampMagnitude(offset, player.walkSpeed * Time.deltaTime);
+            player.UpdateInteraction(null, false, false, 0f);
             player.transform.rotation = Quaternion.LookRotation(offset);
             player.viewCamera.transform.localRotation = Quaternion.identity;
             player.GetComponent<CharacterController>().Move(step + Vector3.down * (2f * Time.deltaTime));

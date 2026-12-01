@@ -5,6 +5,9 @@ namespace TacticalGame
     public struct BotSenses
     {
         public bool SeesGuard, HasMemory, IsReloading, CoverAvailable, InCover, UnderFire;
+#if UNITY_EDITOR
+        public bool EngagementCommitted;
+#endif
         public float MemoryAge, Health01;
         public int Ammo, Magazine, Reserve;
         public BotGoal Goal;

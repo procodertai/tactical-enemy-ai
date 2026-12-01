@@ -20,6 +20,9 @@ namespace TacticalGame
         public bool IsReloading { get; private set; }
         public bool IsAiming { get; private set; }
         public bool BotAiming { get; set; }
+#if UNITY_EDITOR
+        public event System.Action<Health, float> TrainingHit;
+#endif
         public float ReloadProgress => IsReloading ? 1f - reloadLeft / reloadSeconds : 0f;
 
         float nextShot;
@@ -109,7 +112,14 @@ namespace TacticalGame
                 var targetHealth = hit.collider.GetComponentInParent<Health>();
                 if (targetHealth != null && targetHealth != player.health && targetHealth.IsAlive)
                 {
+#if UNITY_EDITOR
+                    float previousHealth = targetHealth.Current;
+#endif
                     targetHealth.TakeDamage(damage);
+#if UNITY_EDITOR
+                    float damageDealt = previousHealth - targetHealth.Current;
+                    if (damageDealt > 0f) TrainingHit?.Invoke(targetHealth, damageDealt);
+#endif
                     hitTarget = true;
                 }
             }

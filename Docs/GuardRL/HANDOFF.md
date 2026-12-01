@@ -47,7 +47,7 @@ The initial reward is normalized player HP lost, minus half normalized selected-
 
 ## Player policy
 
-Protocol version 2 adds the player role and keeps the original guard checkpoint layout. Player actions are `0 Advance`, `1 Engage`, `2 Reload`, `3 TakeCover`, and `4 Search`. The observed features are health, magazine and reserve fractions, whether a guard is visible, whether the player has guard memory, whether it is reloading, whether cover is available, whether it is in cover, whether it recently took fire, normalized memory age, terminal progress, time remaining, and five action-mask bits in action order.
+Player actions are `0 Advance`, `1 Engage`, `2 Reload`, `3 TakeCover`, and `4 Search`. The observed features are health, magazine and reserve fractions, whether a guard is visible, whether the player has guard memory, whether it is reloading, whether cover is available, whether it is in cover, whether it recently took fire, normalized memory age, terminal progress, time remaining, and five action-mask bits in action order. Protocol version 3 reports scenarios and return-fire metrics while keeping both checkpoint layouts.
 
 The player reward adds 0.35 per terminal, 0.1 per guard defeated, and 1 for extraction. It subtracts 0.75 times normalized health lost, 0.002 per step, and 1 on defeat. The player bot handles navigation, aim, and route retries. Guard health in player-run CSVs is the mean across all guards.
 

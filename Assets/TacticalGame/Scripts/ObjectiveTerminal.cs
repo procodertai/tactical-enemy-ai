@@ -4,15 +4,19 @@ namespace TacticalGame
 {
     public sealed class ObjectiveTerminal : WorldInteractable
     {
+        public const float RestoreSeconds = 2.5f;
         public string letter = "A";
         public Renderer screen;
         public Light statusLight;
         public TextMesh statusText;
         public Material onlineMaterial;
         public bool Completed { get; private set; }
-        public override string Prompt => Completed ? displayName + " / ONLINE" : "[E] Restore " + displayName;
+        public override string Prompt => Completed ? displayName + " / ONLINE" : "[Hold E] Restore " + displayName;
 
-        public override void Interact(PlayerController player)
+        public override void Interact(PlayerController player) =>
+            player.UpdateInteraction(this, true, true, Time.deltaTime);
+
+        internal void FinishRestoring()
         {
             if (Completed || !GameSession.Instance.CanControl) return;
             Completed = true;

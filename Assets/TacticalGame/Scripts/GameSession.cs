@@ -135,7 +135,7 @@ namespace TacticalGame
             State = RoundState.Playing;
             Time.timeScale = 1f;
             SetPointer(true);
-            Notify("Restore both terminals. Hold T for markers. Use cover against the guards.");
+            Notify("Hold E to restore terminals. Taking damage interrupts restoration.");
         }
 
         public void SetAiMode(GuardAiMode mode)
@@ -244,6 +244,7 @@ namespace TacticalGame
         void PlayerDefeated() => Finish(false, "Health depleted. Break enemy fire with solid cover and use medical supplies.");
         void OnPlayerDamaged(float amount)
         {
+            if (!player.health.invulnerable) player.CancelTerminalInteraction();
             LastDamage = amount;
             HurtUntil = Time.unscaledTime + .5f;
         }

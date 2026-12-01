@@ -22,7 +22,7 @@ Read these in order, using the scripts under `Assets/TacticalGame/Scripts`:
 | --- | --- |
 | `Health.cs` | State, clamping values, and C# events. Damage changes health; a death event tells other components what happened. |
 | `WorldInteractable.cs` | A small abstract interface: anything the player can use provides a prompt and an `Interact` method. |
-| `ObjectiveTerminal.cs` | One interaction changes a terminal to completed, updates its visuals and notifies the mission. Repeat interaction has no effect. |
+| `ObjectiveTerminal.cs` | An uninterrupted hold completes the terminal, updates its visuals, and notifies the mission. |
 | `SupplyCrate.cs` | The same interaction mechanism can add ammo or heal. |
 | `ExitGate.cs` | A door checks mission state and ends a round when both objectives are complete. |
 | `GameSession.cs` | A round moves through Briefing, Playing, Paused, Won and Lost. It also owns the clock and restart. |

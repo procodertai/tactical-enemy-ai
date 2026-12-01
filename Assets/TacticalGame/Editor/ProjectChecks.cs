@@ -312,10 +312,28 @@ namespace TacticalGame.Editor
                         game.ToggleOverview();
                         ProjectChecks.Require(game.CanControl && game.overviewCamera.enabled && !player.viewCamera.enabled, "The map keeps player controls active");
                         game.ToggleOverview();
-                        game.objectives[1].Interact(player);
-                        game.objectives[1].Interact(player);
+                        var heldTerminal = game.objectives[1];
+                        heldTerminal.Interact(player);
+                        ProjectChecks.Require(!heldTerminal.Completed, "A tap cannot restore a terminal");
+                        player.UpdateInteraction(null, false, false, 0f);
+                        float halfHold = ObjectiveTerminal.RestoreSeconds * .5f;
+                        player.UpdateInteraction(heldTerminal, false, true, halfHold);
+                        ProjectChecks.Require(Mathf.Approximately(player.TerminalProgress, .5f), "Holding advances terminal progress");
+                        player.health.TakeDamage(1f);
+                        ProjectChecks.Require(player.TerminalProgress == 0f, "Damage interrupts terminal restoration");
+                        player.health.Heal(1f);
+                        player.UpdateInteraction(heldTerminal, false, true, halfHold);
+                        ProjectChecks.Require(!heldTerminal.Completed, "An interrupted hold starts over");
+                        player.UpdateInteraction(heldTerminal, false, false, 0f);
+                        ProjectChecks.Require(player.TerminalProgress == 0f, "Releasing resets terminal progress");
+                        player.UpdateInteraction(heldTerminal, false, true, halfHold);
+                        player.UpdateInteraction(null, false, true, 0f);
+                        ProjectChecks.Require(player.TerminalProgress == 0f, "Losing focus resets terminal progress");
+                        player.UpdateInteraction(heldTerminal, false, true, halfHold);
+                        player.UpdateInteraction(heldTerminal, false, true, halfHold);
+                        heldTerminal.Interact(player);
                         ProjectChecks.Require(game.Completed == 1 && !game.ExitUnlocked, "Objective idempotence");
-                        game.objectives[0].Interact(player);
+                        player.UpdateInteraction(game.objectives[0], false, true, ObjectiveTerminal.RestoreSeconds);
                         ProjectChecks.Require(game.ExitUnlocked, "Both objectives unlock exit");
                         ProjectChecks.FindOne<ExitGate>().Interact(player);
                         ProjectChecks.Require(game.State == RoundState.Won, "Extraction victory");
@@ -467,10 +485,12 @@ namespace TacticalGame.Editor
                             waitUntil = Time.unscaledTime + .1f;
                             break;
                         }
-                        ProjectChecks.Require(firstWeapon.ShotsFired == 1 && player.health.Current == 92,
+                        float expectedHealthAfterGuardShot = Mathf.Max(0f, player.health.maximum - firstWeapon.damage);
+                        ProjectChecks.Require(firstWeapon.ShotsFired == 1 &&
+                            Mathf.Approximately(player.health.Current, expectedHealthAfterGuardShot),
                             "Utility guard must hit the player once after the warning (" + firstWeapon.ShotsFired +
                             " shots, player health " + player.health.Current + ")");
-                        ProjectChecks.Require(game.LastDamage == 8f &&
+                        ProjectChecks.Require(Mathf.Approximately(game.LastDamage, firstWeapon.damage) &&
                             Vector3.Distance(game.LastHitFrom, game.targets[0].Position + Vector3.up * 1.45f) < .05f,
                             "Guard fire records the actual hit direction");
                         guardTestWall = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -887,6 +907,8 @@ namespace TacticalGame.Editor
                         player.ApplyControls(Vector2.zero, interactionPointer, false, false, true, 0f);
                         ProjectChecks.Require(player.Focus == godViewItem,
                             "God View can interact with " + godViewItem.name + " within reach");
+                        if (godViewItem is ObjectiveTerminal)
+                            player.UpdateInteraction(player.Focus, false, true, ObjectiveTerminal.RestoreSeconds);
                         if (++godViewObjective <= game.objectives.Length)
                         {
                             var next = godViewObjective < game.objectives.Length
@@ -1015,7 +1037,12 @@ namespace TacticalGame.Editor
                 Vector3 offset = Quaternion.Euler(0f, i * 45f, 0f) * Vector3.forward * 2.2f;
                 Place(player, position + offset);
                 player.ApplyControls(Vector2.zero, pointer, false, false, true, 0f);
-                if (player.Focus == item) return;
+                if (player.Focus == item)
+                {
+                    if (item is ObjectiveTerminal)
+                        player.UpdateInteraction(player.Focus, false, true, ObjectiveTerminal.RestoreSeconds);
+                    return;
+                }
             }
         }
 

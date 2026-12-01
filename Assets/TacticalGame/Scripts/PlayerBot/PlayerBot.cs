@@ -14,6 +14,10 @@ namespace TacticalGame
         public bool Configured { get; private set; }
 #if UNITY_EDITOR
         public System.Func<BotSenses, BotIntent?> TrainingPolicy { get; set; }
+        public bool CommitTrainingEngagement { get; set; }
+        public event System.Action<TargetDummy> TrainingShot;
+        TargetDummy committedTarget;
+        float engagementUntil;
 #endif
 
         PlayerController player;
@@ -65,6 +69,10 @@ namespace TacticalGame
 
         void ResetState()
         {
+#if UNITY_EDITOR
+            committedTarget = null;
+            engagementUntil = 0f;
+#endif
             lastDamagedClock = -99f; nextPeekAt = closeTimer = progressTime = 0f; closeNudged = false;
             vision = new BotVision(player != null ? player : GetComponent<PlayerController>());
             blockedUntil.Clear();
@@ -127,7 +135,16 @@ namespace TacticalGame
             };
             var next = BotBrain.Decide(s, Profile, coverRoll);
 #if UNITY_EDITOR
+            s.EngagementCommitted = CommitTrainingEngagement && Intent == BotIntent.Engage &&
+                clock < engagementUntil && s.SeesGuard && vision.Visible == committedTarget && s.Ammo > 0 && !s.IsReloading;
             next = TrainingPolicy?.Invoke(s) ?? next;
+            if (s.EngagementCommitted) next = BotIntent.Engage;
+            if (CommitTrainingEngagement && next == BotIntent.Engage &&
+                (Intent != BotIntent.Engage || vision.Visible != committedTarget))
+            {
+                committedTarget = vision.Visible;
+                engagementUntil = clock + Mathf.Clamp(Profile.ReactionSeconds + .55f, .7f, 1.15f);
+            }
 #endif
             if (next != Intent) { peeking = false; if (next != BotIntent.Engage) aimTarget = null; }
             Intent = next;
@@ -218,8 +235,8 @@ namespace TacticalGame
                     move = new Vector2(local.x, local.z);
                 }
             }
-            player.ApplyControls(move, Vector2.zero, sprint && move != Vector2.zero, false, false, dt);
-            if (interactTarget != null && player.Focus == interactTarget) player.Focus.Interact(player); // same call ApplyControls(interact) makes, but only for the intended target
+            player.ApplyControls(move, Vector2.zero, sprint && move != Vector2.zero, false, false, dt,
+                desiredInteraction: interactTarget);
             TrackStuck(move != Vector2.zero, dt, goal);
             // Standing next to the target without it in focus is also stuck: nudge once, then give the target up.
             if (close && player.Focus != interactTarget)
@@ -319,7 +336,17 @@ namespace TacticalGame
             var tgt = Angles(player.viewCamera.transform.position, vision.Visible.chest.bounds.center);
             if (aimTarget != vision.Visible || !BotAim.OnTarget(cur, tgt, aim, Mathf.Max(1f, 1.5f * Profile.AimErrorDegrees))) return;
             if (!rifle.TryFire()) return;
-            if (++burstFired >= Profile.BurstShots) { burstFired = 0; burstPauseLeft = Profile.BurstPause; }
+#if UNITY_EDITOR
+            TrainingShot?.Invoke(aimTarget);
+#endif
+            if (++burstFired >= Profile.BurstShots)
+            {
+                burstFired = 0;
+                burstPauseLeft = Profile.BurstPause;
+#if UNITY_EDITOR
+                engagementUntil = clock;
+#endif
+            }
         }
     }
 }

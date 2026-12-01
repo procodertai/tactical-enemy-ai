@@ -3139,8 +3139,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   range: 19
   warningSeconds: 1.2
-  shotInterval: 1.6
-  damage: 8
+  shotInterval: 1.5
+  damage: 9
   warningLight: {fileID: 8619248681730514383}
   tracer: {fileID: 8697050719644221859}
 --- !u!120 &8697050719644221859

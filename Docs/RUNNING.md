@@ -31,7 +31,7 @@ The Play button runs a temporary instance inside Unity. Press the same button ag
 
 1. Use **WASD** to move. Move the mouse to look. **Shift** sprints; **Space** jumps.
 2. Walk around the central transformer island. On Substation, the control room on the left contains **A / Main breaker**. The right maintenance area contains **B / Power relay**.
-3. Get within about three metres of a terminal and look directly at its console. When the interaction prompt appears, press **E** once. Its screen and status text change to green.
+3. Get within about three metres of a terminal and look directly at its console. Hold **E** for 2.5 seconds until its screen and status text turn green. Taking damage, releasing **E**, or losing the interaction prompt resets progress.
 4. Restore the other terminal. Order does not matter.
 5. The exit is at the far north wall, opposite the starting position. Its red light changes to green when both terminals are online.
 6. Walk close, look at the gate and press **E**. The extraction results screen appears.
@@ -43,7 +43,7 @@ Your health starts at 100. The **red floor plate with yellow stripes in the sout
 
 **V** switches between first person and **God View**, an angled 3D camera that keeps the arena in frame as your player and the guards move. **Tab** opens the overhead map, where the cyan marker shows your player. Press **Tab** again to return to the view you were using.
 
-In either external view, **WASD** or the arrow keys move in screen directions. Move the mouse to aim, use **left click** to fire, and point at a nearby terminal, supply crate, or exit before pressing **E**. You can still sprint, jump, and reload. Walls block shots and interactions, guards stay active, and the mission clock continues. **Escape** pauses the game and opens the pause menu. Switching away from the game also pauses it.
+In either external view, **WASD** or the arrow keys move in screen directions. Move the mouse to aim and use **left click** to fire. Point at an item within reach, then hold **E** at a terminal or press **E** at a supply crate or exit. You can still sprint, jump, and reload. Walls block shots and interactions, guards stay active, and the mission clock continues. **Escape** pauses the game and opens the pause menu. Switching away from the game also pauses it.
 
 ## 5. Run without the editor
 

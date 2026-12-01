@@ -3416,8 +3416,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   range: 19
   warningSeconds: 1.2
-  shotInterval: 1.6
-  damage: 8
+  shotInterval: 1.5
+  damage: 9
   warningLight: {fileID: 1562335985}
   tracer: {fileID: 136705484}
 --- !u!136 &136705486
@@ -41988,8 +41988,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   range: 19
   warningSeconds: 1.2
-  shotInterval: 1.6
-  damage: 8
+  shotInterval: 1.5
+  damage: 9
   warningLight: {fileID: 699837699}
   tracer: {fileID: 1705268509}
 --- !u!136 &1705268511
@@ -53109,8 +53109,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   range: 19
   warningSeconds: 1.2
-  shotInterval: 1.6
-  damage: 8
+  shotInterval: 1.5
+  damage: 9
   warningLight: {fileID: 1748340193}
   tracer: {fileID: 2112812408}
 --- !u!136 &2112812410
