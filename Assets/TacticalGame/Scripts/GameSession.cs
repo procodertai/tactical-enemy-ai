@@ -4,7 +4,7 @@ using UnityEngine.SceneManagement;
 namespace TacticalGame
 {
     public enum RoundState { Briefing, Playing, Paused, Won, Lost }
-    public enum GuardAiMode { Squad, ChaseOnly }
+    public enum GuardAiMode { Squad, ChaseOnly, PpoSquad }
 
     // Mission rules only. This class deliberately makes no enemy decisions.
     [DefaultExecutionOrder(-10)]
@@ -33,6 +33,7 @@ namespace TacticalGame
 
         public RoundState State { get; private set; } = RoundState.Briefing;
         public GuardAiMode AiMode { get; private set; }
+        public GuardPpoPolicy PpoPolicy { get; private set; }
         public float Remaining { get; private set; }
         public float Elapsed => roundSeconds - Remaining;
         public bool Overview { get; private set; }
@@ -77,6 +78,11 @@ namespace TacticalGame
             Instance = this;
             AiMode = nextAiMode ?? GuardAiMode.Squad;
             nextAiMode = null;
+            if (AiMode == GuardAiMode.PpoSquad)
+            {
+                PpoPolicy = GuardPpoPolicy.LoadShared();
+                if (PpoPolicy == null) AiMode = GuardAiMode.Squad;
+            }
             Time.timeScale = 1f;
             Remaining = roundSeconds;
             Application.targetFrameRate = 120;
@@ -101,7 +107,7 @@ namespace TacticalGame
                 Notify(GuardPerception.DebugView ? "Perception debug on. Showing awareness, roles, and vision cones." : "Perception debug off.");
             }
             if (State == RoundState.Briefing && useUtilitySquad && Input.GetKeyDown(KeyCode.F6))
-                SetAiMode(AiMode == GuardAiMode.Squad ? GuardAiMode.ChaseOnly : GuardAiMode.Squad);
+                CycleAiMode();
             if (Input.GetKeyDown(KeyCode.Escape))
             {
                 if (State == RoundState.Playing) Pause();
@@ -131,7 +137,7 @@ namespace TacticalGame
         {
             if (State != RoundState.Briefing) return;
             if (useUtilitySquad && squadCoordinator != null)
-                squadCoordinator.SetCoordinationEnabled(AiMode == GuardAiMode.Squad);
+                squadCoordinator.SetCoordinationEnabled(AiMode != GuardAiMode.ChaseOnly);
             State = RoundState.Playing;
             Time.timeScale = 1f;
             SetPointer(true);
@@ -141,8 +147,18 @@ namespace TacticalGame
         public void SetAiMode(GuardAiMode mode)
         {
             if (State != RoundState.Briefing) return;
+            PpoPolicy = mode == GuardAiMode.PpoSquad ? GuardPpoPolicy.LoadShared() : null;
+            if (mode == GuardAiMode.PpoSquad && PpoPolicy == null) mode = GuardAiMode.ChaseOnly;
             AiMode = mode;
-            if (squadCoordinator != null) squadCoordinator.SetCoordinationEnabled(mode == GuardAiMode.Squad);
+            if (squadCoordinator != null) squadCoordinator.SetCoordinationEnabled(mode != GuardAiMode.ChaseOnly);
+        }
+
+        public void CycleAiMode()
+        {
+            if (!useUtilitySquad) return;
+            var next = AiMode == GuardAiMode.Squad ? GuardAiMode.PpoSquad
+                : AiMode == GuardAiMode.PpoSquad ? GuardAiMode.ChaseOnly : GuardAiMode.Squad;
+            SetAiMode(next);
         }
 
         public static void SetNextAiMode(GuardAiMode mode) => nextAiMode = mode;
@@ -282,6 +298,7 @@ namespace TacticalGame
 #if UNITY_EDITOR
             if (!string.IsNullOrEmpty(scene.path) && SceneUtility.GetBuildIndexByScenePath(scene.path) < 0)
             {
+                RememberPpoMode();
                 Time.timeScale = 1f;
                 SetPointer(false);
                 UnityEditor.SceneManagement.EditorSceneManager.LoadSceneInPlayMode(scene.path, new LoadSceneParameters(LoadSceneMode.Single));
@@ -293,9 +310,15 @@ namespace TacticalGame
 
         public void LoadMission(string sceneName)
         {
+            RememberPpoMode();
             Time.timeScale = 1f;
             SetPointer(false);
             SceneManager.LoadScene(sceneName);
+        }
+
+        void RememberPpoMode()
+        {
+            if (!nextAiMode.HasValue && AiMode == GuardAiMode.PpoSquad) nextAiMode = AiMode;
         }
 
         public void Quit()

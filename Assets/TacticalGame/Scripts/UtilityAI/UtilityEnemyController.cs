@@ -19,6 +19,7 @@ namespace TacticalGame
         public string LastSwitch { get; private set; } = "Waiting for mission";
         public ActionScore[] Scores { get; private set; }
         public int DecisionCount { get; private set; }
+        public int PpoDecisionCount { get; private set; }
         public double TotalDecisionMilliseconds => decisionTicks * (1000.0 / Stopwatch.Frequency);
         long decisionTicks;
         EnemyWeapon weapon;
@@ -30,8 +31,9 @@ namespace TacticalGame
         float decisionLeft, held;
         bool initialized;
         bool showGodViewScores;
+        GuardPpoPolicy.Workspace ppoWorkspace;
 #if UNITY_EDITOR
-        // Assigned only to the selected guard in the headless RL experiment.
+        // The headless Python experiment can override guard decisions independently of the playable mode.
         public System.Func<UtilityInputs, int, float, bool, EnemyAction?> TrainingPolicy { get; set; }
 #endif
 
@@ -101,28 +103,44 @@ namespace TacticalGame
                 var next = chaseOnly ? UtilityScorer.SelectChaseOnly(inputs)
                     : UtilityScorer.Select(Scores, CurrentAction, initialized && !(respondToSighting && CurrentAction == EnemyAction.Hold),
                         held, minimumHold, switchMargin);
-                decisionTicks += Stopwatch.GetTimestamp() - started;
+                var ppo = game.PpoPolicy;
+                bool usePolicy = ppo != null;
 #if UNITY_EDITOR
-                if (!chaseOnly && TrainingPolicy != null)
+                usePolicy |= TrainingPolicy != null;
+#endif
+                bool usedRuntimePpo = false;
+                if (!chaseOnly && usePolicy)
                 {
                     bool committed = initialized && held < minimumHold && !(respondToSighting && CurrentAction == EnemyAction.Hold);
-                    int legal = TrainingActionMask(next, committed);
-                    var trainingInputs = inputs;
-                    // The only target position passed to the experiment comes from perception or a squad report.
+                    int legal = PolicyActionMask(next, committed);
+                    var policyInputs = inputs;
+                    // A hidden target's position comes only from perception memory or a squad report.
                     if (!inputs.Visible && knowledge.HasValue)
-                        trainingInputs.Distance = Vector3.Distance(transform.position, knowledge.Value.ObservedPosition);
-                    var chosen = TrainingPolicy(trainingInputs, legal,
-                        knowledge.HasValue ? Mathf.Max(0f, Time.time - knowledge.Value.ObservedAt) : 0f,
-                        TeammateSighting.HasValue);
-                    if (chosen.HasValue && (uint)chosen.Value < 8u && (legal & (1 << (int)chosen.Value)) != 0)
+                        policyInputs.Distance = Vector3.Distance(transform.position, knowledge.Value.ObservedPosition);
+                    float age = knowledge.HasValue ? Mathf.Max(0f, Time.time - knowledge.Value.ObservedAt) : 0f;
+                    EnemyAction? chosen;
+#if UNITY_EDITOR
+                    if (TrainingPolicy != null)
+                        chosen = TrainingPolicy(policyInputs, legal, age, TeammateSighting.HasValue);
+                    else
+#endif
+                    {
+                        if (ppoWorkspace == null) ppoWorkspace = new GuardPpoPolicy.Workspace();
+                        chosen = ppo.Select(policyInputs, legal, age, TeammateSighting.HasValue, ppoWorkspace);
+                        usedRuntimePpo = chosen.HasValue;
+                        if (usedRuntimePpo) PpoDecisionCount++;
+                    }
+                    if (chosen.HasValue && (uint)chosen.Value < GuardPpoPolicy.ActionCount &&
+                        (legal & (1 << (int)chosen.Value)) != 0)
                         next = chosen.Value;
                 }
-#endif
+                decisionTicks += Stopwatch.GetTimestamp() - started;
                 DecisionCount++;
                 if (!initialized || next != CurrentAction)
                 {
                     LastSwitch = (initialized ? CurrentAction.ToString() : "Start") + " → " + next;
-                    if (Scores != null)
+                    if (usedRuntimePpo) LastSwitch += " (PPO)";
+                    else if (Scores != null)
                         foreach (var score in Scores) if (score.Action == next) LastSwitch += ": " + score.Reason;
                     CurrentAction = next; held = 0f; initialized = true;
                 }
@@ -142,8 +160,7 @@ namespace TacticalGame
                 Face(knowledge.Value.ObservedPosition, dt);
         }
 
-#if UNITY_EDITOR
-        int TrainingActionMask(EnemyAction utility, bool committed)
+        int PolicyActionMask(EnemyAction utility, bool committed)
         {
             int available = 0;
             foreach (var score in Scores)
@@ -156,7 +173,6 @@ namespace TacticalGame
             if (committed && (available & current) != 0) return current;
             return available != 0 ? available : 1 << (int)EnemyAction.Hold;
         }
-#endif
 
         SightingReport? ResolveKnowledge(EnemyObservation observation, SquadCoordinator squad)
         {

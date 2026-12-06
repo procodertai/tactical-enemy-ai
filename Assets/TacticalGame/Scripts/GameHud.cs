@@ -365,10 +365,10 @@ namespace TacticalGame
                 Label(x + 39, y + 427, 470, 90, "Guards warn before firing. Use solid cover, listen for movement, and collect medical supplies when hurt.", 15, Orange);
                 if (game.useUtilitySquad && game.State == RoundState.Briefing)
                 {
-                    bool squadMode = game.AiMode == GuardAiMode.Squad;
-                    Label(x + 39, y + 506, 470, 26, squadMode
-                        ? "SQUAD · Patrols and shared sightings  [F6]"
-                        : "CHASE ONLY · Comparison mode  [F6 for Squad]", 15, squadMode ? Cyan : Orange, true);
+                    string mode = game.AiMode == GuardAiMode.PpoSquad ? "PPO SQUAD"
+                        : game.AiMode == GuardAiMode.ChaseOnly ? "CHASE ONLY" : "UTILITY SQUAD";
+                    if (Button(x + 39, y + 500, 395, 35, "GUARDS  /  " + mode + "  [F6]",
+                        game.AiMode == GuardAiMode.ChaseOnly ? Orange : Cyan)) game.CycleAiMode();
                 }
                 Label(x + 550, y + 213, 325, 25, "FIELD CONTROLS", 13, Cyan, true);
                 Label(x + 550, y + 255, 335, 198, "WASD / arrows       Move\nMouse                      Look / aim\nShift / Space          Sprint / Jump\nLeft / Right click    Fire / Zoom in first person\nR / E                         Reload / Interact\nTab / V                    Map / 3D God View\nF3 / F7                    Squad / Perception\nEscape                     Pause", 17, Color.white);

@@ -172,6 +172,41 @@ namespace TacticalGame.Editor
         const int StartAuthoredPatrolCheck = 39;
         const int WaitForAuthoredPatrols = 40;
         const int CheckAfterSightingExpiry = 41;
+        const int StartPpoCheck = 42;
+        const int VerifyPpoDecisions = 43;
+        const int VerifyPpoRestart = 44;
+
+        [Serializable]
+        sealed class PpoParityCases
+        {
+            public PpoParityCase[] cases;
+        }
+
+        [Serializable]
+        sealed class PpoParityCase
+        {
+            public float[] observation;
+            public int mask, action;
+        }
+
+        static void ValidatePpoParity()
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            int index = Array.IndexOf(args, "-guardPpoParity");
+            if (index < 0) return;
+            ProjectChecks.Require(index + 1 < args.Length, "Missing path for PPO reference cases");
+            var reference = JsonUtility.FromJson<PpoParityCases>(File.ReadAllText(args[index + 1]));
+            var policy = GuardPpoPolicy.LoadShared();
+            ProjectChecks.Require(policy != null && reference?.cases?.Length > 0, "Load the actor and Python reference cases");
+            var workspace = new GuardPpoPolicy.Workspace();
+            for (int i = 0; i < reference.cases.Length; i++)
+            {
+                var sample = reference.cases[i];
+                ProjectChecks.Require(policy.Select(sample.observation, sample.mask, workspace) == (EnemyAction)sample.action,
+                    "C# and Python PPO actions agree for case " + i);
+            }
+            Results.Add("PASS PPO runtime matches " + reference.cases.Length + " Python decisions");
+        }
 
         static PlayChecks()
         {
@@ -183,6 +218,7 @@ namespace TacticalGame.Editor
         {
             ProjectChecks.ValidateMaps();
             Results.Clear();
+            ValidatePpoParity();
             stage = StartAuthoredPatrolCheck;
             sceneIndex = 0;
             started = EditorApplication.timeSinceStartup;
@@ -930,9 +966,37 @@ namespace TacticalGame.Editor
                         }
                         ProjectChecks.Require(game.State == RoundState.Won, "The player can complete the mission in 3D God View");
                         Results.Add("PASS " + game.missionName + ": arena-wide 3D God View, player avatar, map return, aiming, cover and mission completion");
+                        game.Restart();
+                        stage = StartPpoCheck;
+                        waitUntil = Time.unscaledTime + .4f;
+                        break;
+                    case StartPpoCheck:
+                        ProjectChecks.Require(game.State == RoundState.Briefing && game.AiMode == GuardAiMode.Squad,
+                            "Utility remains the default in the briefing");
+                        game.CycleAiMode();
+                        ProjectChecks.Require(game.AiMode == GuardAiMode.PpoSquad && game.squadCoordinator.CoordinationEnabled,
+                            "Briefing switches to the coordinated PPO squad");
+                        player.enabled = false;
+                        game.Begin();
+                        stage = VerifyPpoDecisions;
+                        waitUntil = Time.unscaledTime + .5f;
+                        break;
+                    case VerifyPpoDecisions:
+                        foreach (var target in game.targets)
+                            ProjectChecks.Require(target.GetComponent<UtilityEnemyController>().PpoDecisionCount > 0,
+                                "Guard " + target.EnemyId + " used native PPO inference");
+                        game.Restart();
+                        stage = VerifyPpoRestart;
+                        waitUntil = Time.unscaledTime + .4f;
+                        break;
+                    case VerifyPpoRestart:
+                        ProjectChecks.Require(game.State == RoundState.Briefing && game.AiMode == GuardAiMode.PpoSquad,
+                            "PPO mode persists after restart");
+                        Results.Add("PASS " + game.missionName + ": all three guards use the packaged PPO actor and restart retains the mode");
                         if (sceneIndex == 0)
                         {
                             sceneIndex = 1;
+                            GameSession.SetNextAiMode(GuardAiMode.Squad);
                             game.LoadMission("RailDepot");
                             stage = StartAuthoredPatrolCheck; waitUntil = Time.unscaledTime + .4f;
                         }

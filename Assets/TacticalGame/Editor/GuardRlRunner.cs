@@ -275,7 +275,9 @@ namespace TacticalGame.Editor
         static EnemyAction? Select(DecisionState state, UtilityInputs input, int mask, float age, bool shared)
         {
             if (waiting || finished) return null;
-            int action = Exchange(state, Observe(input, mask, age, shared), mask, 8);
+            var features = new float[GuardPpoPolicy.ObservationSize];
+            GuardPpoPolicy.EncodeObservation(input, mask, age, shared, features);
+            int action = Exchange(state, features, mask, GuardPpoPolicy.ActionCount);
             return action < 0 ? (EnemyAction?)null : (EnemyAction)action;
         }
 
@@ -329,24 +331,6 @@ namespace TacticalGame.Editor
         }
 
         static float Flag(bool value) => value ? 1f : 0f;
-
-        static float[] Observe(UtilityInputs x, int mask, float age, bool shared)
-        {
-            var features = new float[28]
-            {
-                Mathf.Clamp01(x.HealthFraction), Mathf.Clamp01(x.Ammo / (float)Mathf.Max(1, x.Capacity)),
-                Mathf.Clamp01(x.Reserve / (3f * Mathf.Max(1, x.Capacity))), Flag(x.Visible), Flag(x.ShotBlocked),
-                x.Visible || x.HasKnownTarget ? Mathf.Clamp01(x.Distance / Mathf.Max(1f, x.Range * 2f)) : 1f,
-                Flag(x.HasKnownTarget), Flag(shared), Mathf.Clamp01(age / 20f), Flag(x.CanMove),
-                Flag(x.AtTacticalPosition), Flag(x.CoverReady), Flag(x.FlankReady), Flag(x.RetreatReady),
-                Flag(x.SupportReady), Flag(x.SettlingAfterDefense),
-                Flag(x.Role == SquadRole.Unassigned), Flag(x.Role == SquadRole.Attacker),
-                Flag(x.Role == SquadRole.Flanker), Flag(x.Role == SquadRole.Support),
-                0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f
-            };
-            for (int action = 0; action < 8; action++) features[20 + action] = Flag((mask & (1 << action)) != 0);
-            return features;
-        }
 
         static Message Transition(DecisionState state, int mask, string outcome)
         {

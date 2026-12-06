@@ -43,7 +43,7 @@ namespace TacticalGame.Coordination
             if (Input.GetKeyDown(KeyCode.F5))
             {
                 CloseExample();
-                if (GameSession.Instance == null || GameSession.Instance.AiMode == GuardAiMode.Squad)
+                if (GameSession.Instance == null || GameSession.Instance.AiMode != GuardAiMode.ChaseOnly)
                     squad.SetCoordinationEnabled(!squad.CoordinationEnabled);
             }
         }

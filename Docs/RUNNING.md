@@ -64,7 +64,7 @@ To build from the Unity editor:
 
 Keep the entire `Builds/LastLight` folder together, including the `LastLight_Data` directory and Unity DLLs. Copy the whole folder when sharing the playable game. The build packages the branch you have checked out. The output is ignored by Git because it can be regenerated.
 
-On the briefing screen, press **F6** to choose Squad or Chase Only before starting the mission.
+On the briefing screen, click the **Guards** button or press **F6** to cycle **Utility Squad**, **PPO Squad**, and **Chase Only**. Choose **PPO Squad** to play against three guards using the update-128 policy. PPO Squad uses the same perception, shared sightings, and squad roles as Utility Squad, and stays selected when you retry or switch maps. The Windows build includes the policy weights.
 
 To watch live coordination, start in Squad mode and press **V**. Guard labels show their current action. Blue lines show current A* routes, green lines connect guards to claimed positions, and amber shows where the squad last saw you and which guards are using that report. Rail Depot's canopies cut away so you can follow the guards on the platforms. Let a guard spot you long enough to share a sighting. The other guards can use a confirmed report even after hearing a more recent sound. Press **F3** for the detailed squad panel or **F2** for Guard 01's decision scores. **F4** opens a separate example in the squad panel.
 

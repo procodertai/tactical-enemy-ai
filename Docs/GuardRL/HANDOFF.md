@@ -56,6 +56,6 @@ The player reward adds 0.35 per terminal, 0.1 per guard defeated, and 1 for extr
 - Share the branch or commit together with these docs. The implementation, configuration, and commands are tracked in Git.
 - Share `ppo.zip`, `manifest.json`, `summary.json`, and the relevant CSV files with teammates as one bundle when they need to replay a checkpoint. Unity logs, Python environments, model weights, and raw runs live under the ignored `Artifacts/guard-rl` folder.
 - Use `unity.log` if the trainer exits before connecting. Check the Editor version, license, and project lock first. Use `episodes.csv` to check outcomes and action choice coverage.
-- The trained checkpoint currently runs through the headless launcher. The standalone game still uses the existing guard AI while C# inference and the demo toggle are developed.
+- The briefing's **PPO Squad** mode runs the exported update-128 guard actor in Unity C# on all three guards. The actor ships in the build. The headless Python launcher remains available for training and benchmark runs.
 
 MaskablePPO uses a mask at training and evaluation time. [SB3-Contrib MaskablePPO documentation](https://sb3-contrib.readthedocs.io/en/v2.7.1/modules/ppo_mask.html)
